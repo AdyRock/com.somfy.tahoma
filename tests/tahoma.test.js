@@ -299,6 +299,22 @@ for (const kind of ['OAuth', 'local'])
 	});
 }
 
+test('a login requested with the legacy simple method is converted to OAuth', async () =>
+{
+	const { client } = createTahoma();
+	const posts = [];
+	client.httpHelper.post = async (url) =>
+	{
+		posts.push(url);
+		return { access_token: 'access', refresh_token: 'refresh', expires_in: 3600 };
+	};
+	client.httpHelper.get = async () => 'test-user';
+	await client.login('user@example.test', 'test-password', 'europe', false, true);
+	assert.deepEqual(posts, ['https://accounts.example.test/token']);
+	assert.equal(client.oauthLogin, true);
+	assert.equal(client.authenticated, true);
+});
+
 test('a successful login clears an old login-block issue so device warnings can recover', async () =>
 {
 	const { client } = createTahoma();

@@ -71,12 +71,25 @@ test('device pairing filters controllable types, disambiguates gateway labels an
 	await assert.rejects(driver.onReceiveSetupData(), /discovery failed/);
 });
 
-test('repair reauthenticates with the supplied credentials', async () =>
+test('repair reauthenticates with the supplied credentials and updates the stored session', async () =>
 {
 	const { app, driver, session, handlers } = create();
 	const logins = [];
 	app.newLogin_2 = async (...args) => { logins.push(args); return true; };
 	await driver.onRepair(session);
-	assert.equal(await handlers.login({ username: 'repair@example.test', password: 'replacement' }), true);
+	await assert.rejects(handlers.login({ username: 'invalid', password: 'x' }), /valid email/);
+	assert.equal(await handlers.login({ username: ' Repair@Example.test ', password: 'replacement' }), true);
 	assert.deepEqual(logins[0], ['repair@example.test', 'replacement', 'europe', null, true]);
+	assert.equal(app.getAccountSessionDetails('repair@example.test').password, 'replacement');
+});
+
+test('repair reuses the saved password and region for a known account', async () =>
+{
+	const { app, driver, session, handlers } = create();
+	app.upsertAccountSession({ username: 'second@example.test', password: 'secondary-password', region: 'usa' });
+	const logins = [];
+	app.newLogin_2 = async (...args) => { logins.push(args); return true; };
+	await driver.onRepair(session);
+	assert.equal(await handlers.login({ username: 'second@example.test' }), true);
+	assert.deepEqual(logins[0], ['second@example.test', 'secondary-password', 'usa', null, true]);
 });

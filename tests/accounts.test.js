@@ -223,6 +223,26 @@ test('saving a secondary account authenticates it without switching the primary'
 	await assert.rejects(app.saveAccountSession({ username: second, password: '' }), /password/);
 });
 
+test('a forced cloud login clears persisted OAuth throttling and only attempts OAuth', async () =>
+{
+	const { app, settings } = createApp({ loginAttemptsOA: 3, loginTimeOA: Date.now() + 60000, oAuthBlockedUntil: (Date.now() / 1000) + 600 });
+	app.homey.setTimeout = (callback) => { callback(); return null; };
+	const logins = [];
+	const client = {
+		username: first,
+		authenticated: false,
+		logout: async () => {},
+		login: async (...args) => { logins.push(args); client.authenticated = true; },
+	};
+	app.getCloudClientForSession = () => client;
+	assert.equal(await app.ensureCloudSessionAuthenticated(first, 'test-password', 'europe', true, 'repair'), true);
+	assert.equal(logins.length, 1);
+	assert.equal(logins[0][3], true);
+	assert.equal('loginAttemptsOA' in settings, false);
+	assert.equal('loginTimeOA' in settings, false);
+	assert.equal('oAuthBlockedUntil' in settings, false);
+});
+
 test('device cloud routing does not silently substitute the primary when the owner cannot authenticate', async () =>
 {
 	const { app } = createApp({ accountSessions: [session(second)] });

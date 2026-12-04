@@ -242,24 +242,47 @@ class Driver extends Homey.Driver
 	{
 		let username = this.homey.settings.get('username');
 		let password = this.homey.settings.get('password');
-		const region = this.homey.settings.get('region');
-
-		// session.setHandler('showView', async view =>
-		// {
-		//	 if (view === 'login_credentials')
-		//	 {
-		//		 if (username && password && this.homey.app.isLoggedIn())
-		//		 {
-		//			 await session.nextView();
-		//		 }
-		//	 }
-		// });
+		let region = this.homey.settings.get('region');
 
 		session.setHandler('login', async (data) =>
 		{
-			username = data.username;
-			password = data.password;
+			const requestedUsername = (data && data.username) ? data.username : username;
+			username = (typeof this.homey.app.normalizeSessionEmail === 'function')
+				? this.homey.app.normalizeSessionEmail(requestedUsername)
+				: requestedUsername;
+
+			if ((typeof this.homey.app.isValidSessionEmail === 'function') && !this.homey.app.isValidSessionEmail(username))
+			{
+				throw new Error('Please enter a valid email address');
+			}
+
+			let sessionPassword = (data && data.password) ? data.password : '';
+			if ((!sessionPassword || sessionPassword.length === 0) && (typeof this.homey.app.getSessionByEmail === 'function'))
+			{
+				const existing = this.homey.app.getSessionByEmail(username);
+				if (existing && existing.password)
+				{
+					sessionPassword = existing.password;
+					region = existing.region || region;
+				}
+			}
+
+			if (!sessionPassword || sessionPassword.length === 0)
+			{
+				throw new Error('Please enter your password');
+			}
+
+			password = sessionPassword;
+
+			// A forced login always authenticates with OAuth (and the local API when a bridge
+			// is available), converting accounts that previously used the legacy simple login.
+			// Homey (cloud) users have no local network access, so they stay on OAuth only.
 			const credentialsAreValid = await this.homey.app.newLogin_2(username, password, region, null, true);
+
+			if (credentialsAreValid && (typeof this.homey.app.upsertAccountSession === 'function'))
+			{
+				this.homey.app.upsertAccountSession({ username, password, region });
+			}
 
 			// return true to continue adding the device if the login succeeded
 			// return false to indicate to the user the login attempt failed

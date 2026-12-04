@@ -46,6 +46,11 @@ class myApp extends Homey.App
 		this.deviceHttp400Tracker = {};
 		this.deviceStateLogSignatures = {};
 
+		// The legacy simple /login method is no longer used; drop its persisted throttle state.
+		this.homey.settings.unset('loginAttempts');
+		this.homey.settings.unset('loginTime');
+		this.homey.settings.unset('simpleBlockedUntil');
+
 		this.localBridgeInfo = this.homey.settings.get('localBridge');
 		this.localBearer = this.homey.settings.get('localBearer');
 		this.tahomaLocalsByPin = {};
@@ -1396,10 +1401,11 @@ class myApp extends Homey.App
 
 	async loginCloudClient(cloudClient, username, password, region, loginReason = 'session-auth')
 	{
-		let loginMethod = true;
+		// OAuth is the only supported cloud login method. The legacy "simple" /login route is
+		// being discontinued by Somfy on 2 March 2027 and must not be used for new logins.
 		try
 		{
-			await cloudClient.login(username, password, region, loginMethod, this.homeyIP, false, '', loginReason);
+			await cloudClient.login(username, password, region, true, this.homeyIP, false, '', loginReason);
 		}
 		catch (error)
 		{
@@ -1410,27 +1416,6 @@ class myApp extends Homey.App
 			else
 			{
 				this.logInformation('Login OAuth', error);
-			}
-
-			loginMethod = !loginMethod;
-		}
-
-		if (!cloudClient.authenticated)
-		{
-			try
-			{
-				await cloudClient.login(username, password, region, loginMethod, this.homeyIP, false, '', `${loginReason}:fallback`);
-			}
-			catch (error)
-			{
-				if (error.message)
-				{
-					this.logInformation('Login OAuth 2', `Error: ${error.message}`);
-				}
-				else
-				{
-					this.logInformation('Login OAuth 2', error);
-				}
 			}
 		}
 
@@ -1491,6 +1476,16 @@ class myApp extends Homey.App
 			catch (error)
 			{
 				this.logInformation('Cloud logout before relogin', error.message ? error.message : error);
+			}
+
+			if (forceLogin)
+			{
+				// User-initiated login (settings, pair or repair): clear any persisted OAuth
+				// throttling so the account gets a genuine fresh OAuth attempt. This converts
+				// accounts that previously authenticated with the legacy simple method.
+				this.homey.settings.unset('loginAttemptsOA');
+				this.homey.settings.unset('loginTimeOA');
+				this.homey.settings.unset('oAuthBlockedUntil');
 			}
 
 			// Keep a small gap between logout and login to avoid auth race conditions.
