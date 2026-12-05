@@ -28,6 +28,8 @@ Start with the device's entry from a Homey app Device Log. Preserve the `control
 5. Add a focused test that proves discovery and the affected command/state translation, then run `npm test`.
 6. Run `npx homey app build` to regenerate and validate `app.json`.
 
+Newly added devices fetch their current states through the base `onAdded` hook. Mapped devices use `syncList`; other devices use their full-state `syncEvents(null)` path. Keep these paths read-only: populate capabilities without sending commands to Somfy.
+
 When an existing driver is close but the device metadata differs, include both the advertised `commands` and `states` in the issue. A log containing only the device label or controllable name is generally insufficient to implement reliable support.
 
 ## Driver Support recommendations

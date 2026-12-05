@@ -14,6 +14,7 @@ class Device extends Homey.Device
 
 	async onInit(CapabilitiesXRef)
 	{
+		this.initialCapabilitiesXRef = CapabilitiesXRef;
 		this.boostSync = false;
 		this.executionId = null;
 		this.executionCmd = '';
@@ -44,9 +45,17 @@ class Device extends Homey.Device
 		this.log('Device init:', this.getName(), 'class:', this.getClass());
 	}
 
-	onAdded()
+	async onAdded()
 	{
 		this.log('device added');
+		if (this.initialCapabilitiesXRef)
+		{
+			await this.syncList(this.initialCapabilitiesXRef);
+		}
+		else
+		{
+			await this.syncEvents(null);
+		}
 	}
 
 	onDeleted()
@@ -722,18 +731,18 @@ class Device extends Homey.Device
 								value /= xRefEntry.scale;
 							}
 
-							this.triggerCapabilityListener(homeyName, value, { fromCloudSync: true }).catch(this.error);
+							await this.triggerCapabilityListener(homeyName, value, { fromCloudSync: true });
 						}
 						else
 						{
 							// Information not found for this parameter
 							if (homeyName === 'alarm_battery')
 							{
-								this.triggerCapabilityListener(homeyName, false, { fromCloudSync: true }).catch(this.error);
+								await this.triggerCapabilityListener(homeyName, false, { fromCloudSync: true });
 							}
 							else if (homeyName === 'defect_state')
 							{
-								this.triggerCapabilityListener(homeyName, null, { fromCloudSync: true }).catch(this.error);
+								await this.triggerCapabilityListener(homeyName, null, { fromCloudSync: true });
 							}
 						}
 					}

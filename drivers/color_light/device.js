@@ -36,12 +36,6 @@ class ColorLightControllerDevice extends Device
 		this.boostSync = true;
 	}
 
-	onAdded()
-	{
-		this.log('device added');
-		this.getStates();
-	}
-
 	async onCapabilityOnOff(value, opts)
 	{
 		if (!opts || !opts.fromCloudSync)
@@ -173,9 +167,15 @@ class ColorLightControllerDevice extends Device
 	{
 		try
 		{
-			let states = await super.getStates();
+			const states = await super.getStates();
 			if (states)
 			{
+				const onOffState = states.find((state) => (state && (state.name === 'core:OnOffState')));
+				if (onOffState)
+				{
+					await this.setCapabilityValue('onoff', onOffState.value === 'on');
+				}
+
 				// Hue level
 				const redState = states.find((state) => (state && (state.name === 'core:RedColorIntensityState')));
 				const blueState = states.find((state) => (state && (state.name === 'core:BlueColorIntensityState')));
@@ -189,24 +189,15 @@ class ColorLightControllerDevice extends Device
 					this.homey.app.logStates(`${this.getName()}: core:BlueColorIntensityState = ${blueState.value}`);
 					this.homey.app.logStates(`${this.getName()}: HSL = ${hsl}`);
 
-					this.triggerCapabilityListener('light_hue', (hsl[0]),
-					{
-						fromCloudSync: true,
-					}).catch(this.error);
-
-					this.triggerCapabilityListener('light_saturation', (hsl[1] / 100),
-					{
-						fromCloudSync: true,
-					}).catch(this.error);
+					await this.setCapabilityValue('light_hue', hsl[0] / 360);
+					await this.setCapabilityValue('light_saturation', hsl[1] / 100);
 				}
 
 				const dimState = states.find((state) => (state && (state.name === 'core:LightIntensityState')));
 				if (dimState)
 				{
-					this.triggerCapabilityListener('dim', dimState.value).catch(this.error);
+					await this.setCapabilityValue('dim', dimState.value / 100);
 				}
-
-				states = null;
 			}
 		}
 		catch (error)
@@ -224,7 +215,7 @@ class ColorLightControllerDevice extends Device
 	{
 		if (events === null)
 		{
-			return this.getStates();
+			return this.sync();
 		}
 
 		const myURL = this.getDeviceUrl();

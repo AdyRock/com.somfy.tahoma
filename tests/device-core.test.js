@@ -7,9 +7,9 @@ const { load, createHomey, plain } = require('./helpers/harness');
 const Device = load('drivers\\Device.js');
 const url = 'io://1234-5678-9012/123#1';
 
-function create()
+function create(DeviceType = Device)
 {
-	const device = new Device();
+	const device = new DeviceType();
 	const context = createHomey();
 	device.homey = context.homey;
 	device.data = { deviceURL: url, label: 'Blind' };
@@ -17,13 +17,20 @@ function create()
 	device.getName = () => 'Blind';
 	device.getClass = () => 'blinds';
 	device.getSettings = () => ({});
+	device.getSetting = () => null;
+	device.setSettings = async () => {};
+	device.setAvailable = async () => {};
+	device.driver = {};
 	device.values = {};
 	device.getCapabilityValue = (name) => device.values[name];
 	device.setCapabilityValue = async (name, value) => { device.values[name] = value; };
 	device.capabilities = new Set();
 	device.hasCapability = (name) => device.capabilities.has(name);
 	device.addCapability = async (name) => device.capabilities.add(name);
-	device.registerCapabilityListener = () => {};
+	const listeners = {};
+	device.registerCapabilityListener = (name, listener) => { listeners[name] = listener; };
+	device.registerMultipleCapabilityListener = () => {};
+	device.triggerCapabilityListener = async (name, value, options) => listeners[name](value, options);
 	device.executionCommands = [];
 	const actions = [];
 	const cancellations = [];
@@ -125,4 +132,101 @@ test('base device initialization adds mapped capabilities and rejects command fa
 	device.homey.app.executeDeviceAction = async () => { throw error; };
 	await assert.rejects(device.onCapability({ somfyNameSet: ['open'], ignoreValue: true }, true), (err) => err === error);
 	assert.equal(device.executionCommands.length, 0);
+});
+
+for (const [driverName, states, expected] of [
+	['io_rain_sensor', [{ name: 'core:RainState', value: 'detected' }], { alarm_rain: true }],
+	['io_light_sensor', [{ name: 'core:LuminanceState', value: 1250 }], { measure_luminance: 1250, defect_state: null, alarm_battery: false }],
+	['humidity_sensor', [{ name: 'core:RelativeHumidityState', value: 42 }], { measure_humidity: 42 }],
+])
+{
+	test(`adding ${driverName} fetches and applies current capabilities without commands`, async () =>
+	{
+		const Sensor = load(`drivers\\${driverName}\\device.js`, { '../SensorDevice': Device });
+		const { device, actions } = create(Sensor);
+		device.data.deviceURL = url.split('#')[0];
+		device.homey.__ = (key) => key;
+		const requests = [];
+		device.homey.app.isLoggedIn = () => true;
+		device.homey.app.getDeviceStates = async (deviceURL) => { requests.push(deviceURL); return states; };
+		await device.onInit();
+		assert.deepEqual(device.values, {});
+
+		await device.onAdded();
+
+		assert.deepEqual(requests, [device.data.deviceURL]);
+		assert.deepEqual(device.values, expected);
+		assert.equal(actions.length, 0);
+	});
+}
+
+test('adding a shutter uses its full-state sync and populates position and battery', async () =>
+{
+	const WindowCoverings = load('drivers\\WindowCoveringsDevice.js', { './Device': Device });
+	const { device, actions } = create(WindowCoverings);
+	device.data.deviceURL = url.split('#')[0];
+	device.capabilities = new Set(['windowcoverings_state', 'windowcoverings_set', 'measure_battery']);
+	device.homey.app.isLoggedIn = () => true;
+	device.homey.app.getDeviceStates = async () => [
+		{ name: 'core:ClosureState', value: 75 },
+		{ name: 'core:OpenClosedState', value: 'closed' },
+		{ name: 'core:BatteryLevelState', value: 80 },
+	];
+	await device.onInit();
+
+	await device.onAdded();
+
+	assert.equal(device.values.windowcoverings_set, 0.25);
+	assert.equal(device.values.windowcoverings_state, 'idle');
+	assert.equal(device.values.measure_battery, 80);
+	assert.equal(actions.length, 0);
+});
+
+for (const colorMode of ['rgb', 'hue-saturation'])
+{
+	test(`adding a ${colorMode} light populates normalized capabilities without physical commands`, async () =>
+	{
+		const LightController = load('drivers\\LightControllerDevice.js', { './Device': Device });
+		const Light = colorMode === 'rgb'
+			? load('drivers\\color_light\\device.js', { '../Device': Device })
+			: load('drivers\\color_temperature_light\\device.js', { '../LightControllerDevice': LightController });
+		const { device, actions } = create(Light);
+		device.data.deviceURL = url.split('#')[0];
+		device.capabilities = new Set(['onoff', 'dim', 'light_hue', 'light_saturation']);
+		device.homey.app.isLoggedIn = () => true;
+		device.homey.app.getDeviceStates = async () => [
+			{ name: 'core:OnOffState', value: 'on' },
+			{ name: 'core:LightIntensityState', value: 60 },
+			...(colorMode === 'rgb' ? [
+				{ name: 'core:RedColorIntensityState', value: 0 },
+				{ name: 'core:GreenColorIntensityState', value: 255 },
+				{ name: 'core:BlueColorIntensityState', value: 0 },
+			] : [
+				{ name: 'core:ColorHueState', value: 120 },
+				{ name: 'core:ColorSaturationState', value: 100 },
+			]),
+		];
+		await device.onInit();
+
+		await device.onAdded();
+
+		assert.equal(device.values.onoff, true);
+		assert.equal(device.values.dim, 0.6);
+		assert.equal(device.values.light_hue, 1 / 3);
+		assert.equal(device.values.light_saturation, 1);
+		assert.equal(actions.length, 0);
+	});
+}
+
+test('an initial state-fetch failure is logged without inventing capability values', async () =>
+{
+	const { device, logs } = create();
+	device.homey.app.isLoggedIn = () => true;
+	device.homey.app.getDeviceStates = async () => { throw new Error('Gateway unavailable'); };
+	await device.onInit([{ homeyName: 'dim', somfyNameGet: 'core:LightIntensityState', scale: 100 }]);
+
+	await device.onAdded();
+
+	assert.deepEqual(device.values, {});
+	assert.ok(logs.some(([source, details]) => source === 'Device initial sync error' && details.stack.message === 'Gateway unavailable'));
 });

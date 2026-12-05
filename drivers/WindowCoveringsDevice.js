@@ -101,12 +101,6 @@ class WindowCoveringsDevice extends Device
 		this.boostSync = true;
 	}
 
-	onAdded()
-	{
-		this.log('device added');
-		this.sync();
-	}
-
 	async onSettings({ oldSettings, newSettings, changedKeys })
 	{
 		if (changedKeys.indexOf('invertUpDown') >= 0)

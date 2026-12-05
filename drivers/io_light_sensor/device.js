@@ -82,12 +82,6 @@ class LightSensorDevice extends SensorDevice
 		await super.onInit(this.CapabilitiesXRef);
 	}
 
-	onAdded()
-	{
-		this.log('device added');
-		this.getStates();
-	}
-
 	// Update the capabilities
 	async syncEvents(events, local)
 	{

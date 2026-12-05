@@ -140,11 +140,11 @@ class ColorTemperatureLightControllerDevice extends LightControllerDevice
 	/**
 	 * Gets the data from the TaHoma cloud
 	 */
-	async sync()
+	async getStates()
 	{
 		try
 		{
-			let states = await super.getStates();
+			const states = await super.getStates();
 			if (states)
 			{
 				// Hue level
@@ -152,10 +152,7 @@ class ColorTemperatureLightControllerDevice extends LightControllerDevice
 				if (hueState)
 				{
 					this.homey.app.logStates(`${this.getName()}: core:ColorHueState = ${hueState.value}`);
-					this.triggerCapabilityListener('light_hue', (hueState.value / 360),
-					{
-						fromCloudSync: true,
-					}).catch(this.error);
+					await this.setCapabilityValue('light_hue', hueState.value / 360);
 				}
 
 				// Saturation level
@@ -163,14 +160,10 @@ class ColorTemperatureLightControllerDevice extends LightControllerDevice
 				if (saturationState)
 				{
 					this.homey.app.logStates(`${this.getName()}: core:ColorSaturationState = ${saturationState.value}`);
-					this.triggerCapabilityListener('light_hue', (saturationState.value / 100),
-					{
-						fromCloudSync: true,
-					}).catch(this.error);
+					await this.setCapabilityValue('light_saturation', saturationState.value / 100);
 				}
-
-				states = null;
 			}
+			return states;
 		}
 		catch (error)
 		{
@@ -180,6 +173,12 @@ class ColorTemperatureLightControllerDevice extends LightControllerDevice
 				stack: error.stack,
 			});
 		}
+		return null;
+	}
+
+	async sync()
+	{
+		return this.getStates();
 	}
 
 	async processEventState(deviceState)

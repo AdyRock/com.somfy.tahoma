@@ -30,12 +30,6 @@ class LightControllerDevice extends Device
 		this.boostSync = true;
 	}
 
-	onAdded()
-	{
-		this.log('device added');
-		this.getStates();
-	}
-
 	async onCapabilityOn(value, opts)
 	{
 		return this.onCapabilityOnOff(true, opts);

@@ -31,12 +31,6 @@ class HitachiACDevice extends SensorDevice
 		this.boostSync = true;
 	}
 
-	onAdded()
-	{
-		this.log('device added');
-		this.sync();
-	}
-
 	async onCapabilityOnOff(value, opts)
 	{
 		if (!opts || !opts.fromCloudSync)
@@ -322,7 +316,7 @@ class HitachiACDevice extends SensorDevice
 	{
 		if (events === null)
 		{
-			this.sync();
+			await this.sync();
 			return;
 		}
 
