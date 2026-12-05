@@ -75,7 +75,7 @@ function load(relativePath, overrides = {})
 			}
 			if (name === './lib/Tahoma')
 			{
-				return load('lib\\Tahoma.js');
+				return load('lib\\Tahoma.js', { homey: overrides.homey || homeyModule });
 			}
 			return requireFromRoot(name);
 		},
@@ -120,9 +120,9 @@ function createHomey(initialSettings = {})
 	return { homey, settings, writes, timers, logs, runtimeDrivers };
 }
 
-function createApp(initialSettings)
+function createApp(initialSettings, env = homeyModule.env)
 {
-	const App = load('app.js');
+	const App = load('app.js', { homey: { ...homeyModule, env } });
 	const app = new App();
 	const context = createHomey(initialSettings);
 	app.homey = context.homey;

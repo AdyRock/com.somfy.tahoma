@@ -17,6 +17,8 @@ Tests cover account storage and routing, login recovery and rate limits, HTTP re
 
 External Homey and Somfy services are mocked: tests do not use saved credentials, send email, or move real devices. A real Homey/Somfy smoke test is still required before publishing.
 
+Local-token-only startup, login and gateway discovery do not require `env.json`. Somfy cloud OAuth and diagnostic email still require their respective environment configuration. Tests cover both new and saved local tokens with an empty Homey environment.
+
 ## Adding a device type
 
 Start with the device's entry from a Homey app Device Log. Preserve the `controllableName`, `widgetName`, commands, states, and current values; do not commit gateway URLs or account credentials.

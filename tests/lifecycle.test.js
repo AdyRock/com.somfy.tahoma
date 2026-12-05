@@ -4,9 +4,9 @@ const assert = require('node:assert/strict');
 const test = require('node:test');
 const { createApp } = require('./helpers/harness');
 
-function prepare(pro)
+function prepare(pro, initialSettings = {}, env)
 {
-	const context = createApp();
+	const context = createApp(initialSettings, env);
 	const { homey } = context;
 	const listeners = {};
 	const conditions = {};
@@ -89,6 +89,71 @@ port: 8443,
 	assert.equal(app.forceImmediateCloudSync, true);
 	assert.equal(timers[0].delay, 15000);
 });
+
+for (const savedToken of [false, true])
+{
+	test(`startup without environment configuration supports ${savedToken ? 'saved' : 'new'} local-token login`, async () =>
+	{
+		const envReads = [];
+		const env = new Proxy({}, {
+			get: (target, key) => { envReads.push(key); return undefined; },
+		});
+		const pin = '1234-5678-9012';
+		const bridge = {
+			txt: { gateway_pin: pin },
+			address: '192.0.2.2',
+			fullname: `gateway-${pin}.local`,
+			port: 8443,
+		};
+		const { app, settings } = prepare(true, savedToken ? { localToken: 'provided-token' } : {}, env);
+		await app.onInit();
+		const client = app.tahomaLocal;
+		app.tahomaLocalsByPin[pin] = client;
+		const requests = [];
+		client.getLocalAPIVersion = async () => ({ protocolVersion: '1' });
+		client.httpHelper.getHostName = () => `gateway-${pin}.local`;
+		client.httpHelper.get = async (endpoint) =>
+		{
+			requests.push(endpoint);
+			if (endpoint === '/setup')
+			{
+				return { devices: [{ deviceURL: `io://${pin}/1`, controllableName: 'io:Blind' }], gateways: [{ gatewayId: pin }] };
+			}
+			if (endpoint === '/setup/devices' || endpoint === '/setup/gateways')
+			{
+				return [];
+			}
+			throw new Error(`Unexpected request: ${endpoint}`);
+		};
+		app.ensureCloudSessionAuthenticated = async () => { throw new Error('Cloud login must not be attempted'); };
+
+		try
+		{
+			await app.mDNSBridgesUpdate(bridge);
+			if (!savedToken)
+			{
+				await app.saveAccountSession({ localToken: 'provided-token' });
+			}
+			assert.equal(app.isLoggedIn(), true);
+			assert.equal(client.authenticated, true);
+			assert.equal(app.tahomaCloud.authenticated, false);
+			assert.equal(settings.username, undefined);
+			assert.equal(settings.password, undefined);
+			assert.equal(settings.localToken, 'provided-token');
+			assert.equal(client.supportedDevices[0].deviceURL, `io://${pin}/1`);
+			assert.equal(client.httpHelper.headers.Authorization, 'Bearer provided-token');
+			assert.ok(requests.includes('/setup'));
+			await client.reauthenticate('empty-environment-test');
+			assert.equal(client.authenticated, true);
+			assert.equal(client.httpHelper.headers.Authorization, 'Bearer provided-token');
+			assert.deepEqual(envReads, []);
+		}
+		finally
+		{
+			client.local_httpsAgent.destroy();
+		}
+	});
+}
 
 test('mDNS discovery starts local-only polling after a matching account logs in', async () =>
 {
