@@ -1042,5 +1042,8 @@
 	},
 	"4.0.170": {
 		"en": "Added support for the Zigbee Linky radio transmitter energy sensor. Fixed French positive and negative luminance flow conditions. Added STOP and partial-position alias support for DynamicGarageDoor devices. Allowed half-degree Atlantic heat-pump temperatures in Flow cards and propagated immediate window-covering command failures to Flows. Corrected the Velux interior blind device class so Homey can group it with other blinds."
+	},
+	"4.0.171": {
+		"en": "Updated Somfy cloud login to OAuth only. Added local-token-only connections without a username or password, including token generation, settings management and a choice of credentials or local token when pairing. Improved local token validation and device discovery. Newly added devices now fetch their current states to populate capabilities, including corrected colour-light values. Removed unsupported battery percentages from Somfy IO smoke detectors while retaining separate radio and sensor battery alarms."
 	}
 }
