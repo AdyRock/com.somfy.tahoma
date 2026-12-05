@@ -230,3 +230,36 @@ test('an initial state-fetch failure is logged without inventing capability valu
 	assert.deepEqual(device.values, {});
 	assert.ok(logs.some(([source, details]) => source === 'Device initial sync error' && details.stack.message === 'Gateway unavailable'));
 });
+
+test('Somfy IO smoke detectors remove battery percentages and preserve both battery alarms', async () =>
+{
+	const SmokeDetector = load('drivers\\smoke_detector\\device.js', { '../SensorDevice': Device });
+	const { device } = create(SmokeDetector);
+	device.data.controllableName = 'io:SomfySmokeIOSystemSensor';
+	device.data.deviceURL = url.split('#')[0];
+	device.capabilities.add('measure_battery');
+	device.removeCapability = async (name) => device.capabilities.delete(name);
+	device.homey.__ = (key) => key;
+	device.homey.app.isLoggedIn = () => true;
+	device.homey.app.getDeviceStates = async () => [
+		{ name: 'core:SmokeState', value: 'notDetected' },
+		{ name: 'io:MaintenanceRadioPartBatteryState', value: 'normal' },
+		{ name: 'io:MaintenanceSensorPartBatteryState', value: 'low' },
+	];
+
+	await device.onInit();
+	await device.onAdded();
+
+	assert.equal(device.hasCapability('measure_battery'), false);
+	assert.equal(device.hasCapability('alarm_battery.radio'), true);
+	assert.equal(device.hasCapability('alarm_battery.sensor'), true);
+	assert.equal(device.values['alarm_battery.radio'], false);
+	assert.equal(device.values['alarm_battery.sensor'], true);
+	assert.equal(await device.updateBatteryLevelCapability({ name: 'core:BatteryState', value: 'normal' }), false);
+	assert.equal(await device.updateBatteryLevelCapability({ name: 'core:BatteryLevelState', value: 75 }), false);
+	assert.equal(device.hasCapability('measure_battery'), false);
+
+	device.data.controllableName = 'rtds:RTDSSmokeSensor';
+	assert.equal(await device.updateBatteryLevelCapability({ name: 'core:BatteryLevelState', value: 75 }), true);
+	assert.equal(device.values.measure_battery, 75);
+});

@@ -27,6 +27,7 @@ Somfy Zigbee devices:
 Battery readings on related configuration endpoints are used automatically. Discrete battery reports provide a low-battery indicator rather than an estimated percentage.
 
 Additional devices:
+- Somfy IO smoke detectors show separate radio and sensor low-battery alarms, not a battery percentage.
 - Add Sonos Audio Players using Audio Player (Sonos) for volume and mute control.
 - Add RTS bioclimatic pergola screens using Pergola Screen (RTS) for open, close, stop and My favourite position. These devices do not report position.
 - Add the privacy shutter of Somfy One+ and Somfy Protect security cameras using Security Camera Shutter, to open or close the camera's lens cover.

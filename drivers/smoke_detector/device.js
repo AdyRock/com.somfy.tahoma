@@ -41,6 +41,11 @@ class SmokeDetectorDevice extends SensorDevice
 
 	async onInit()
 	{
+		if ((this.getData().controllableName || '').toLowerCase() === 'io:somfysmokeiosystemsensor' && this.hasCapability('measure_battery'))
+		{
+			await this.removeCapability('measure_battery');
+		}
+
 		if (!this.hasCapability('test_smoke'))
 		{
 			this.addCapability('test_smoke').catch(this.error);
@@ -62,6 +67,15 @@ class SmokeDetectorDevice extends SensorDevice
 		}
 
 		await super.onInit(CapabilitiesXRef);
+	}
+
+	getBatteryLevelPercent(stateName, stateValue)
+	{
+		if ((this.getData().controllableName || '').toLowerCase() === 'io:somfysmokeiosystemsensor')
+		{
+			return null;
+		}
+		return super.getBatteryLevelPercent(stateName, stateValue);
 	}
 
 	// Update the capabilities
