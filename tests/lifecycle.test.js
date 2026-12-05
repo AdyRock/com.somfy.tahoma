@@ -105,6 +105,21 @@ port: 8443,
 	assert.equal(timers[0].delay, 5000);
 });
 
+test('mDNS discovery passes a saved local token to the local login', async () =>
+{
+	const { app } = createApp();
+	app.getCandidateCredentialsForLocalRouting = () => [{ username: '', password: '', region: 'europe', localToken: 'saved-token' }];
+	let received;
+	app.doLocalLogin = async (...args) => { received = args; return true; };
+	await app.mDNSBridgesUpdate({
+		txt: { gateway_pin: '1234-5678-9012' },
+		address: '192.0.2.2',
+		fullname: 'gateway-1234-5678-9012.local',
+		port: 8443,
+	});
+	assert.deepEqual(received, ['', '', 'europe', 'saved-token']);
+});
+
 test('boost/unboost preserves queue counts and automatically times out missing completion events', async () =>
 {
 	const { app, timers } = createApp();

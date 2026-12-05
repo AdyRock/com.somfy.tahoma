@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { createTahoma, createApp } = require('./helpers/harness');
+const { createTahoma, createApp, load, plain } = require('./helpers/harness');
 
 const pin = '1234-5678-9012';
 const username = 'test@example.test';
@@ -33,9 +33,105 @@ test('a supplied local token skips token generation and is validated before use'
 {
 	const { client } = create();
 	client.login = async () => { throw new Error('Must not log in to cloud'); };
-	assert.equal(await client.getLocalAuthCode(username, 'test-password', 'europe', pin, 8443, null, 'test-homey', { token: 'supplied-token' }), 'supplied-token');
+	assert.equal(await client.getLocalAuthCode('', '', 'europe', pin, 8443, null, 'test-homey', { token: 'supplied-token' }), 'supplied-token');
 	assert.equal(client.httpHelper.headers.Authorization, 'Bearer supplied-token');
+	assert.equal(client.localToken, 'supplied-token');
+	assert.equal(client.httpHelper.calls[0][1], '/setup');
 	client.local_httpsAgent.destroy();
+});
+
+test('a public version response cannot authenticate a rejected local token', async () =>
+{
+	const { client } = create();
+	client.httpHelper.get = async () =>
+	{
+		throw Object.assign(new Error('Unauthorized'), { response: { status: 401 } });
+	};
+	assert.equal(await client.getLocalAuthCode('', '', 'europe', pin, 8443, null, 'test-homey', { token: 'bad-token' }), null);
+	assert.equal(client.authenticated, false);
+	assert.equal(client.lastLocalTokenError.statusCode, 401);
+	client.local_httpsAgent.destroy();
+});
+
+test('saving a local-only token authenticates and discovers devices without cloud endpoints', async () =>
+{
+	const { app, homey, settings } = createApp();
+	const Tahoma = load('lib\\Tahoma.js');
+	const client = new Tahoma(homey, true);
+	const calls = [];
+	const bridge = { pin, port: 8443 };
+	client.getLocalAPIVersion = async () => ({ protocolVersion: '1' });
+	client.httpHelper.getHostName = () => `gateway-${pin}.local`;
+	client.httpHelper.get = async (endpoint) =>
+	{
+		calls.push(endpoint);
+		if (endpoint === '/setup')
+		{
+			return { devices: [{ deviceURL: `io://${pin}/1` }], gateways: [{ gatewayId: pin }] };
+		}
+		if (endpoint === '/setup/devices' || endpoint === '/setup/gateways')
+		{
+			return [];
+		}
+		throw Object.assign(new Error('Unauthorized'), { response: { status: 401 } });
+	};
+	app.homeyIP = '192.0.2.1';
+	app.localBridgeInfo = bridge;
+	app.tahomaLocal = client;
+	app.tahomaLocalsByPin = { [pin]: client };
+	app.startSync = () => {};
+	app.ensureCloudSessionAuthenticated = async () => { throw new Error('Cloud login must not be attempted'); };
+
+	const result = await app.saveAccountSession({ username: '', password: '', localToken: 'supplied-token' });
+
+	assert.equal(result.isLocalOnly, true);
+	assert.equal(settings.localToken, 'supplied-token');
+	assert.equal(client.authenticated, true);
+	assert.equal(client.supportedDevices[0].deviceURL, `io://${pin}/1`);
+	assert.equal(calls.includes('/enduser/setups'), false);
+	client.local_httpsAgent.destroy();
+});
+
+test('saving an invalid local token reports the gateway rejection and does not persist it', async () =>
+{
+	const { app, homey, settings } = createApp();
+	const Tahoma = load('lib\\Tahoma.js');
+	const client = new Tahoma(homey, true);
+	client.getLocalAPIVersion = async () => ({ protocolVersion: '1' });
+	client.httpHelper.getHostName = () => `gateway-${pin}.local`;
+	client.httpHelper.get = async () =>
+	{
+		throw Object.assign(new Error('Unauthorized'), { response: { status: 401 } });
+	};
+	app.homeyIP = '192.0.2.1';
+	app.localBridgeInfo = { pin, port: 8443 };
+	app.tahomaLocal = client;
+	app.tahomaLocalsByPin = { [pin]: client };
+	app.startSync = () => {};
+
+	await assert.rejects(app.saveAccountSession({ localToken: 'bad-token' }), /rejected the token \(HTTP 401\)/);
+	assert.equal(settings.localToken, undefined);
+	client.local_httpsAgent.destroy();
+});
+
+test('local-token reauthentication reuses the supplied token without cloud credentials', async () =>
+{
+	const { client } = create();
+	client.username = '';
+	client.password = '';
+	client.localToken = 'saved-token';
+	client.devicePin = pin;
+	client.port = 8443;
+	client.homeyID = 'test-homey';
+	client.setAppLocalBearer = () => {};
+	let received;
+	client.getLocalAuthCode = async (...args) => { received = args; return 'saved-token'; };
+
+	await client.reauthenticate('local-token-retry');
+
+	assert.equal(received[0], '');
+	assert.equal(received[1], '');
+	assert.deepEqual(plain(received[7]), { token: 'saved-token' });
 });
 
 test('local DNS ENOTFOUND retries the alternate supported hostname', async () =>
@@ -75,7 +171,8 @@ for (const status of [401, 403, 500])
 
 test('local token creation removes only this Homey token and activates its replacement', async () =>
 {
-	const { client } = create();
+	const { client, homey, logs } = create();
+	homey.app.infoLogEnabled = true;
 	const calls = [];
 	client.login = async (...args) => { calls.push(['login', ...args]); };
 	client.httpHelper.get = async (endpoint) =>
@@ -90,11 +187,13 @@ test('local token creation removes only this Homey token and activates its repla
 	client.httpHelper.delete = async (endpoint) => calls.push(['delete', endpoint]);
 	client.httpHelper.post = async (endpoint, config, data) => calls.push(['post', endpoint, data]);
 	assert.equal(await client.getLocalAuthCode(username, 'test-password', 'europe', pin, 8443, null, 'test-homey'), 'generated-token');
+	assert.equal(client.localToken, '');
 	assert.ok(calls.some(([method, endpoint]) => method === 'delete' && endpoint.endsWith('/old')));
 	assert.equal(calls.some(([method, endpoint]) => method === 'delete' && endpoint.endsWith('/other')), false);
 	const activation = calls.find(([method]) => method === 'post');
 	assert.equal(activation[2].token, 'generated-token');
 	assert.equal(activation[2].scope, 'devmode');
+	assert.equal(JSON.stringify(logs).includes('generated-token'), false);
 	client.local_httpsAgent.destroy();
 });
 
@@ -113,6 +212,62 @@ test('local token management is cloud-only and requires authentication', async (
 	assert.equal(client.httpHelper.calls[1][1], `/config/${pin}/local/tokens/old`);
 });
 
+test('creating a shared local token activates it without deleting existing tokens', async () =>
+{
+	const { client } = createTahoma(false);
+	client.authenticated = true;
+	client.httpHelper.response = { token: 'new-secret' };
+	const result = await client.generateLocalToken(pin, 'shared token');
+	assert.deepEqual(plain(result), { token: 'new-secret' });
+	assert.deepEqual(client.httpHelper.calls.map((call) => call[0]), ['get', 'post']);
+	assert.equal(client.httpHelper.calls[0][1], `/config/${pin}/local/tokens/generate`);
+	assert.equal(client.httpHelper.calls[1][1], `/config/${pin}/local/tokens`);
+	assert.deepEqual(plain(client.httpHelper.calls[1][3]), { label: 'shared token', token: 'new-secret', scope: 'devmode' });
+});
+
+test('token creation requires cloud authentication and rejects an invalid generation response', async () =>
+{
+	const { client } = createTahoma(false);
+	await assert.rejects(client.generateLocalToken(pin, 'shared token'), /cloud login/);
+	client.authenticated = true;
+	client.localLogin = true;
+	await assert.rejects(client.generateLocalToken(pin, 'shared token'), /cloud login/);
+	client.localLogin = false;
+	client.httpHelper.response = { uuid: 'not-a-token' };
+	await assert.rejects(client.generateLocalToken(pin, 'shared token'), /did not return a local token/);
+	assert.equal(client.httpHelper.calls.length, 1);
+});
+
+test('the app creates a token for the discovered gateway using the cloud client', async () =>
+{
+	const { app } = createApp();
+	let received;
+	app.localBridgeInfo = { pin };
+	app.tahomaCloud = {
+		authenticated: true,
+		generateLocalToken: async (...args) => { received = args; return { token: 'new-secret' }; },
+	};
+	assert.equal((await app.generateLocalToken()).token, 'new-secret');
+	assert.equal(received[0], pin);
+	assert.match(received[1], /^Homey shared token /);
+
+	app.localBridgeInfo = null;
+	await assert.rejects(app.generateLocalToken(), /gateway has been detected/);
+	app.localBridgeInfo = { pin };
+	app.tahomaCloud.authenticated = false;
+	app.initSync = async () => {};
+	await assert.rejects(app.generateLocalToken(), /Sign in to your Somfy cloud account/);
+});
+
+test('a failed token activation does not return the generated token', async () =>
+{
+	const { client } = createTahoma(false);
+	client.authenticated = true;
+	client.httpHelper.response = { token: 'new-secret' };
+	client.httpHelper.post = async () => { throw new Error('Activation failed'); };
+	await assert.rejects(client.generateLocalToken(pin, 'shared token'), /Activation failed/);
+});
+
 test('local account login persists the validated bearer and links the account to the gateway', async () =>
 {
 	const { app, settings } = createApp();
@@ -129,6 +284,41 @@ test('local account login persists the validated bearer and links the account to
 	assert.equal(settings.localBearer, 'new-bearer');
 	assert.equal(app.tahomaLocal, localClient);
 	assert.equal(app.doesSessionMatchBridgePin(app.getSessionByEmail(username), pin), true);
+});
+
+test('local-token-only login persists bridge auth without creating an account session', async () =>
+{
+	const { app, settings } = createApp();
+	let received;
+	const localClient = {
+		authenticated: false,
+		getLocalAuthCode: async (...args) => { received = args; localClient.authenticated = true; return 'new-bearer'; },
+		getDeviceData: async () => [],
+	};
+	const bridge = { pin, port: 8443 };
+
+	assert.equal(await app.doLocalLoginForClient(localClient, '', '', 'europe', ' local-token ', bridge), true);
+
+	assert.equal(received[0], '');
+	assert.equal(received[1], '');
+	assert.deepEqual(plain(received[7]), { token: 'local-token' });
+	assert.equal(settings.localToken, 'local-token');
+	assert.equal(settings.localTokenPin, pin);
+	assert.equal(settings.localBearer, 'new-bearer');
+	assert.equal(settings.accountSessions, undefined);
+});
+
+test('local-token-only credentials are candidates for the matching bridge', () =>
+{
+	const { app } = createApp({ localToken: 'local-token', localTokenPin: pin });
+
+	assert.deepEqual(plain(app.getCandidateCredentialsForLocalRouting('', pin)), [{
+		username: '',
+		password: '',
+		region: 'europe',
+		localToken: 'local-token',
+	}]);
+	assert.deepEqual(plain(app.getCandidateCredentialsForLocalRouting('', '9876-5432-1098')), []);
 });
 
 test('a rejected local account is cooled down without generating more tokens', async () =>

@@ -13,6 +13,7 @@
 		"logout_success": "Successfully logged out.",
 		"logout_failure": "Failed to log out.",
 		"no_accounts": "No accounts added yet. Use the + button to add one.",
+		"local_only_account": "Local token connection",
 		"add_account": "Add account",
 		"edit_account": "Edit account",
 		"delete_account": "Delete account",
@@ -52,6 +53,9 @@
 		"get_tokens": "Refresh Token List",
 		"delete_token": "Delete Token",
 		"token_id": "Token uuid to Delete:",
+		"local_token_help": "The list shows token UUIDs, not token values. Generate a new token using the primary Somfy cloud account and the discovered gateway. Copy it now; it cannot be shown again.",
+		"generated_local_token": "New local token (copy and keep secure)",
+		"generate_local_token": "Generate local token",
 		"region": "Region",
 		"europe": "Europe",
 		"usa": "USA",
@@ -89,6 +93,13 @@
 		"no_data": "No data"
 	},
 	"pair": {
+		"login": {
+			"title": "Sign in to Somfy",
+			"method": "Connection method",
+			"credentials": "Somfy username and password",
+			"token": "Local token",
+			"token_hint": "Enter the Developer Mode token, not its UUID. Your gateway must be accessible on the local network."
+		},
 		"select_region": {
 			"title": "Select Region",
 			"intro": "Select the server region that hosts your Somfy account",

@@ -47,6 +47,10 @@ module.exports = {
 	{
 		return homey.app.getLocalTokens();
 	},
+	async GenerateLocalToken({ homey, body })
+	{
+		return homey.app.generateLocalToken();
+	},
 	async DeleteLocalToken({ homey, body })
 	{
 		return homey.app.deleteLocalToken(body.uuid);

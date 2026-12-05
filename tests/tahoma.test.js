@@ -246,7 +246,7 @@ test('event fetch recovers an invalid listener and rejects an undefined response
 
 test('setup discovery merges embedded and dedicated endpoints without duplicate devices', async () =>
 {
-	const { client } = createTahoma(true);
+	const { client } = createTahoma(false);
 	const calls = [];
 	client.getWithReAuth = async (endpoint) =>
 	{
@@ -283,6 +283,58 @@ test('setup discovery merges embedded and dedicated endpoints without duplicate 
 		{ deviceURL: url, gatewayId: '1234-5678-9012' },
 		{ deviceURL: 'io://9876-5432-1098/2', gatewayId: '9876-5432-1098' },
 	]);
+});
+
+test('local setup discovery uses only documented local endpoints and preserves empty setups', async () =>
+{
+	const { client } = createTahoma(true);
+	const calls = [];
+	client.authenticated = true;
+	client.getWithReAuth = async (endpoint) =>
+	{
+		calls.push(endpoint);
+		if (endpoint === '/setup')
+		{
+			return { oid: 'cloud-oid', devices: [], gateways: [] };
+		}
+		if (endpoint === '/setup/devices' || endpoint === '/setup/gateways')
+		{
+			return [];
+		}
+		throw new Error('Unsupported local endpoint');
+	};
+	const snapshot = await client.getSetupSnapshot();
+	assert.deepEqual(plain(snapshot.devices), []);
+	assert.deepEqual(calls, ['/setup']);
+});
+
+test('local discovery uses documented device endpoints when setup does not include them', async () =>
+{
+	const { client } = createTahoma(true);
+	const calls = [];
+	client.getWithReAuth = async (endpoint) =>
+	{
+		calls.push(endpoint);
+		if (endpoint === '/setup')
+		{
+			return { gateways: [] };
+		}
+		if (endpoint === '/setup/devices')
+		{
+			return [{ deviceURL: url }];
+		}
+		throw new Error('Unsupported local endpoint');
+	};
+	const snapshot = await client.getSetupSnapshot();
+	assert.equal(snapshot.devices[0].deviceURL, url);
+	assert.deepEqual(calls, ['/setup', '/setup/devices']);
+});
+
+test('local setup discovery surfaces a failed setup instead of returning an empty device list', async () =>
+{
+	const { client } = createTahoma(true);
+	client.getWithReAuth = async () => { throw new Error('Gateway unavailable'); };
+	await assert.rejects(client.getSetupSnapshot(), /Gateway unavailable/);
 });
 
 for (const kind of ['OAuth', 'local'])

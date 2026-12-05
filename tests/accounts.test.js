@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { createApp, device, plain } = require('./helpers/harness');
 
 const first = 'first@example.test';
@@ -50,6 +53,132 @@ test('upserting a saved account preserves omitted credentials, tokens and valid 
 	assert.equal(updated.region, 'usa');
 	assert.deepEqual(plain(updated.bridgePins), [pin]);
 	assert.throws(() => app.upsertAccountSession({ username: 'invalid' }), /valid email/);
+});
+
+test('a local token can be saved without creating a cloud account', async () =>
+{
+	const { app, settings } = createApp();
+
+	const result = await app.saveAccountSession({ region: 'usa', localToken: ' local-token ' });
+
+	assert.equal(result.isLocalOnly, true);
+	assert.equal(result.username, '');
+	assert.equal(result.localToken, 'local-token');
+	assert.equal(settings.localToken, 'local-token');
+	assert.equal(settings.region, 'usa');
+	assert.equal(settings.accountSessions, undefined);
+	await assert.rejects(app.saveAccountSession({ username: first, localToken: 'local-token' }), /both a valid email address and password/);
+});
+
+test('settings list and edit an existing token-only connection without exposing it in the list', async () =>
+{
+	const { app, settings } = createApp({ localToken: 'local-token', region: 'usa' });
+	const list = app.getAccountSessionsForSettings();
+	assert.equal(list.length, 1);
+	assert.equal(list[0].isLocalOnly, true);
+	assert.equal(list[0].username, '');
+	assert.equal('localToken' in list[0], false);
+	assert.equal(app.getAccountSessionDetails(list[0].settingsId).localToken, 'local-token');
+	const result = await app.saveAccountSession({ originalUsername: list[0].settingsId, region: 'europe', localToken: 'new-token' });
+	assert.equal(result.isLocalOnly, true);
+	assert.equal(settings.localToken, 'new-token');
+	assert.equal(settings.region, 'europe');
+	await assert.rejects(app.saveAccountSession({ originalUsername: list[0].settingsId, username: first, password: 'password' }), /separate account/);
+	assert.equal(app.getPairingSessions().length, 0);
+});
+
+test('token-only settings entry is not added for a cloud account with a local token', () =>
+{
+	const { app } = createApp({ username: first, password: 'password', localToken: 'local-token' });
+	const list = app.getAccountSessionsForSettings();
+	assert.equal(list.length, 1);
+	assert.equal(list[0].username, first);
+	assert.equal(list[0].isLocalOnly, undefined);
+});
+
+test('deleting a token-only connection clears its cached bearer and local authentication', async () =>
+{
+	const { app, settings } = createApp({
+		localToken: 'local-token',
+		localTokenPin: pin,
+		localBearer: 'local-token',
+		localBearersByPin: { [pin]: 'local-token', '9876-5432-1098': 'other-token' },
+	});
+	app.localBearer = 'local-token';
+	app.localAuthenticatedBridgePin = pin;
+	app.localBearersByPin = { ...settings.localBearersByPin };
+	app.tahomaLocal = { localToken: 'local-token', authenticated: true };
+	const otherClient = { localToken: 'other-token', authenticated: true };
+	app.tahomaLocalsByPin = { [pin]: app.tahomaLocal, '9876-5432-1098': otherClient };
+	let stopped = false;
+	let restarted = false;
+	app.stopSync = async (target) => { assert.equal(target, 'local'); stopped = true; };
+	app.startSync = () => { restarted = true; };
+	const id = app.getAccountSessionsForSettings()[0].settingsId;
+	assert.equal((await app.deleteAccountSession(id)).removed, true);
+	assert.ok(stopped && restarted);
+	assert.equal(settings.localToken, undefined);
+	assert.equal(settings.localTokenPin, undefined);
+	assert.equal(settings.localBearer, undefined);
+	assert.equal(app.localBearer, null);
+	assert.equal(app.localAuthenticatedBridgePin, '');
+	assert.deepEqual(plain(settings.localBearersByPin), { '9876-5432-1098': 'other-token' });
+	assert.equal(app.tahomaLocal.authenticated, false);
+	assert.equal(app.tahomaLocal.localToken, '');
+	assert.equal(otherClient.authenticated, true);
+	assert.equal((await app.deleteAccountSession(id)).notFound, true);
+	assert.throws(() => app.getAccountSessionDetails(id), /not found/);
+});
+
+test('settings dropdown displays and opens a token-only connection', () =>
+{
+	const html = fs.readFileSync(path.resolve(__dirname, '..', 'settings', 'index.html'), 'utf8');
+	const start = html.indexOf('var lastAccountsList = []');
+	const end = html.indexOf("// a method named 'onHomeyReady'", start);
+	assert.ok(start >= 0 && end > start);
+	const options = [];
+	const select = {
+		value: '',
+		set innerHTML(value) { options.length = 0; this.value = ''; },
+		appendChild(option) { options.push(option); if (!this.value) this.value = option.value; },
+	};
+	const element = () => ({ value: '', disabled: false, classList: { add() {}, remove() {} }, style: {} });
+	const context = {
+		accountSelectEl: select,
+		noAccountsHintEl: element(),
+		accountPrimaryHintEl: element(),
+		editAccountButton: element(),
+		deleteAccountButton: element(),
+		accountModalResponseEl: element(),
+		accountModalTitleEl: element(),
+		accountPasswordEl: element(),
+		accountUsernameEl: element(),
+		accountLocalTokenEl: element(),
+		accountRegionEl: element(),
+		accountSetPrimaryEl: element(),
+		accountModalEl: element(),
+		document: { createElement: () => ({}) },
+		tr: (key, fallback) => fallback,
+		Homey: { api: (method, endpoint, body, callback) =>
+		{
+			if (endpoint === '/ListAccountSessions/')
+			{
+				callback(null, [{ settingsId: '__local_token__', username: '', isLocalOnly: true }]);
+			}
+			else if (endpoint === '/GetAccountSession/')
+			{
+				assert.equal(body.username, '__local_token__');
+				callback(null, { isLocalOnly: true, localToken: 'local-token', region: 'europe' });
+			}
+		} },
+	};
+	vm.runInNewContext(`${html.slice(start, end)}\nloadAccountSessions(); openAccountModal('edit', accountSelectEl.value);`, context);
+	assert.equal(options[0].textContent, 'Local token connection');
+	assert.equal(select.value, '__local_token__');
+	assert.equal(context.accountLocalTokenEl.value, 'local-token');
+	assert.equal(context.accountUsernameEl.disabled, true);
+	assert.equal(context.accountPasswordEl.disabled, true);
+	assert.equal(context.accountSetPrimaryEl.disabled, true);
 });
 
 test('legacy migration is idempotent and list endpoints never expose saved secrets', () =>

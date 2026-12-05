@@ -51,6 +51,8 @@ class Driver extends Homey.Driver
 		let password = '';
 		let region = this.homey.settings.get('region');
 		let selectedExistingSession = false;
+		let localTokenLoginAttempted = false;
+		let localTokenAuthenticated = false;
 		const originalPrimaryUsername = this.homey.settings.get('username');
 		const originalPrimaryPassword = this.homey.settings.get('password');
 		const originalPrimaryRegion = this.homey.settings.get('region');
@@ -81,6 +83,25 @@ class Driver extends Homey.Driver
 				if (selectedExistingSession && username && password)
 				{
 					await session.nextView();
+					return;
+				}
+
+				const localToken = this.homey.settings.get('localToken');
+				if (!localTokenLoginAttempted && !username && !password && localToken)
+				{
+					localTokenLoginAttempted = true;
+					try
+					{
+						localTokenAuthenticated = await this.homey.app.newLogin_2('', '', region || 'europe', localToken, true);
+						if (localTokenAuthenticated)
+						{
+							await session.nextView();
+						}
+					}
+					catch (error)
+					{
+						this.logInformationSafe('Local-token pairing login failed', error.message || error);
+					}
 				}
 			}
 		});
@@ -113,6 +134,7 @@ class Driver extends Homey.Driver
 			password = existing.password || '';
 			region = existing.region || region;
 			selectedExistingSession = true;
+			localTokenAuthenticated = false;
 
 			return {
 				found: true,
@@ -158,9 +180,50 @@ class Driver extends Homey.Driver
 
 		session.setHandler('login', async (data) =>
 		{
+			const tokenMode = data && (data.loginMethod === 'token' || !!data.localToken);
+			localTokenAuthenticated = false;
+			if (tokenMode)
+			{
+				const localToken = data.localToken ? `${data.localToken}`.trim() : '';
+				if (!localToken)
+				{
+					throw new Error('Please enter a local token');
+				}
+
+				region = data.region || region || 'europe';
+				localTokenAuthenticated = await this.homey.app.newLogin_2('', '', region, localToken, true);
+				if (!localTokenAuthenticated)
+				{
+					throw new Error('Unable to authenticate with the local bridge. Check the token and that the gateway is accessible on the local network.');
+				}
+
+				username = '';
+				password = '';
+				selectedExistingSession = false;
+				return true;
+			}
+
 			const requestedUsername = data && data.username ? data.username : username;
 			const requestedPassword = data && data.password ? data.password : '';
 			const requestedRegion = data && data.region ? data.region : region;
+
+			if (!requestedUsername && !requestedPassword && (!data || data.loginMethod !== 'credentials'))
+			{
+				const localToken = this.homey.settings.get('localToken');
+				if (!localToken)
+				{
+					throw new Error('Please enter credentials or save a local token in app settings');
+				}
+
+				region = requestedRegion || region || 'europe';
+				localTokenAuthenticated = await this.homey.app.newLogin_2('', '', region, localToken, true);
+				if (!localTokenAuthenticated)
+				{
+					throw new Error('Unable to authenticate with the local bridge');
+				}
+
+				return true;
+			}
 
 			if (typeof this.homey.app.normalizeSessionEmail === 'function')
 			{
@@ -219,7 +282,10 @@ class Driver extends Homey.Driver
 					: (this.homey.app.tahomaCloud.username || '');
 				this.homey.app.logInformation('Pairing list_devices', `Cloud authenticated user: ${cloudUsername || 'not authenticated'}`);
 			}
-			if (!username || !password)
+			const localConnectionReady = localTokenAuthenticated
+				&& this.homey.app.tahomaLocal
+				&& this.homey.app.tahomaLocal.authenticated;
+			if ((!username || !password) && !localConnectionReady)
 			{
 				if (selectedExistingSession && (typeof this.homey.app.getSessionByEmail === 'function'))
 				{

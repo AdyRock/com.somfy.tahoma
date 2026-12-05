@@ -608,6 +608,12 @@
 	<div id="localTokens" class="tabcontent">
 		<fieldset class="homey-form-fieldset">
 			<p data-i18n="settings.intro5"></p>
+			<p id="localTokenHelp"></p>
+			<button id="generateLocalToken" class="btn-send" type="button"></button>
+			<div class="field row">
+				<label class="homey-form-label" for="generatedLocalToken" id="generatedLocalTokenLabel"></label>
+				<textarea id="generatedLocalToken" class="nowrap-textarea" readonly></textarea>
+			</div>
 			<div class="homey-form-group">
 				<div class="field row">
 					<label class="homey-form-label" for="localTokenUUIDElement" data-i18n="settings.token_id"></label>
@@ -749,6 +755,8 @@
 		var getlocalTokensElement = document.getElementById('getLocalTokens');
 		var deletelocalTokenElement = document.getElementById('deleteLocalToken');
 		var LocalTokenUUIDElement = document.getElementById('localTokenUUIDElement');
+		var generateLocalTokenElement = document.getElementById('generateLocalToken');
+		var generatedLocalTokenElement = document.getElementById('generatedLocalToken');
 
 		// Driver support tab
 		var driverSupportSummaryElement = document.getElementById('driverSupportSummary');
@@ -883,13 +891,14 @@
 				accounts.forEach(function(account)
 				{
 					var option = document.createElement('option');
-					option.value = account.username;
-					option.textContent = account.isPrimary ? `${account.username} (${tr('settings.primary_account', 'Primary')})` : account.username;
+					option.value = account.settingsId || account.username;
+					var label = account.isLocalOnly ? tr('settings.local_only_account', 'Local token connection') : account.username;
+					option.textContent = account.isPrimary ? `${label} (${tr('settings.primary_account', 'Primary')})` : label;
 					accountSelectEl.appendChild(option);
 				});
 
 				var usernameToSelect = selectUsername || accountSelectEl.value;
-				if (usernameToSelect && accounts.some(function(account) { return account.username === usernameToSelect; }))
+				if (usernameToSelect && accounts.some(function(account) { return (account.settingsId || account.username) === usernameToSelect; }))
 				{
 					accountSelectEl.value = usernameToSelect;
 				}
@@ -900,7 +909,7 @@
 
 		function updatePrimaryHint(accounts)
 		{
-			var selected = accounts.find(function(account) { return account.username === accountSelectEl.value; });
+			var selected = accounts.find(function(account) { return (account.settingsId || account.username) === accountSelectEl.value; });
 			if (selected && selected.isPrimary)
 			{
 				accountPrimaryHintEl.textContent = tr('settings.primary_account_hint', 'This is the primary account.');
@@ -933,10 +942,12 @@
 
 					accountUsernameEl.value = details.username || '';
 					accountPasswordEl.value = details.password || '';
+					accountUsernameEl.disabled = !!details.isLocalOnly;
+					accountPasswordEl.disabled = !!details.isLocalOnly;
 					accountLocalTokenEl.value = details.localToken || '';
 					accountRegionEl.value = details.region || 'europe';
 					accountSetPrimaryEl.checked = !!details.isPrimary;
-					accountSetPrimaryEl.disabled = !!details.isPrimary;
+					accountSetPrimaryEl.disabled = !!details.isPrimary || !!details.isLocalOnly;
 					accountModalEl.classList.remove('is-hidden');
 				});
 			}
@@ -944,6 +955,8 @@
 			{
 				accountUsernameEl.value = '';
 				accountPasswordEl.value = '';
+				accountUsernameEl.disabled = false;
+				accountPasswordEl.disabled = false;
 				accountLocalTokenEl.value = '';
 				accountRegionEl.value = 'europe';
 				accountSetPrimaryEl.checked = false;
@@ -964,11 +977,14 @@
 				username: accountUsernameEl.value.trim(),
 				password: accountPasswordEl.value,
 				region: accountRegionEl.value,
-				localToken: accountLocalTokenEl.value,
+				localToken: accountLocalTokenEl.value.trim(),
 				setPrimary: accountSetPrimaryEl.checked,
 			};
 
-			if (!payload.username || !payload.password)
+			var hasUsername = !!payload.username;
+			var hasPassword = !!payload.password;
+			var hasLocalToken = !!payload.localToken;
+			if ((hasUsername !== hasPassword) || (!hasLocalToken && (!hasUsername || !hasPassword)))
 			{
 				accountModalResponseEl.style.color = 'red';
 				accountModalResponseEl.textContent = tr('settings.login_failure', 'Login failed');
@@ -985,12 +1001,12 @@
 				if (err)
 				{
 					accountModalResponseEl.style.color = 'red';
-					accountModalResponseEl.textContent = __('settings.login_failure') + '<br/>' + (err.message || err);
+					accountModalResponseEl.textContent = __('settings.login_failure') + ': ' + (err.message || err);
 					return;
 				}
 
 				closeAccountModal();
-				loadAccountSessions(payload.username);
+				loadAccountSessions(result && result.isLocalOnly ? '__local_token__' : payload.username);
 			});
 		}
 
@@ -1048,6 +1064,9 @@
 			simulatorDebugTitle.textContent = tr('settings.simulator_debug_only', 'For debug use only');
 			useSimElement.textContent = tr('settings.simulator_activate', 'Activate');
 			clearSimElement.textContent = tr('settings.simulator_clear', 'Clear Sim');
+			document.getElementById('localTokenHelp').textContent = tr('settings.local_token_help', 'The list shows token UUIDs, not token values. Generate a new token using the primary Somfy cloud account and the discovered gateway. Copy it now; it cannot be shown again.');
+			document.getElementById('generatedLocalTokenLabel').textContent = tr('settings.generated_local_token', 'New local token (copy and keep secure)');
+			generateLocalTokenElement.textContent = tr('settings.generate_local_token', 'Generate local token');
 
 			driverSupportReasonCloseTopElement.addEventListener('click', closeDriverSupportReasonModal);
 			driverSupportReasonModalElement.addEventListener('click', function(event)
@@ -1170,7 +1189,9 @@
 					return;
 				}
 
-				if (!confirm(tr('settings.delete_account_confirm', 'Delete this account? Devices paired with it may stop working.').replace('{username}', selectedUsername)))
+				var selected = lastAccountsList.find(function(account) { return (account.settingsId || account.username) === selectedUsername; });
+				var label = selected && selected.isLocalOnly ? tr('settings.local_only_account', 'Local token connection') : selectedUsername;
+				if (!confirm(tr('settings.delete_account_confirm', 'Delete this account? Devices paired with it may stop working.').replace('{username}', label)))
 				{
 					return;
 				}
@@ -1342,6 +1363,26 @@
 							waitCursor(false);
 						});
 					}
+				});
+			});
+
+			generateLocalTokenElement.addEventListener('click', function(e)
+			{
+				generateLocalTokenElement.disabled = true;
+				waitCursor(true);
+				Homey.api('POST', '/GenerateLocalToken/', {}, function(err, result)
+				{
+					generateLocalTokenElement.disabled = false;
+					waitCursor(false);
+					if (err)
+					{
+						Homey.alert(err);
+						return;
+					}
+
+					generatedLocalTokenElement.value = result.token;
+					generatedLocalTokenElement.focus();
+					generatedLocalTokenElement.select();
 				});
 			});
 

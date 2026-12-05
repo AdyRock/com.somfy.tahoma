@@ -164,6 +164,10 @@
       "method": "post",
       "path": "/GetLocalTokens/"
     },
+    "GenerateLocalToken": {
+      "method": "post",
+      "path": "/GenerateLocalToken/"
+    },
     "DeleteLocalToken": {
       "method": "post",
       "path": "/DeleteLocalToken/"

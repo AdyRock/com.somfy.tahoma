@@ -16,6 +16,7 @@ for (const [endpoint, method, body, expected] of [
 	['SendInfoLog', 'sendLog', {}, ['infoLog']],
 	['SendEventLog', 'sendLog', {}, ['eventLog']],
 	['GetLocalTokens', 'getLocalTokens', {}, []],
+	['GenerateLocalToken', 'generateLocalToken', {}, []],
 	['DeleteLocalToken', 'deleteLocalToken', { uuid: 'token-one' }, ['token-one']],
 	['GetDriverSupportMatrix', 'getDriverSupportMatrix', {}, []],
 	['SendUnsupportedDevices', 'sendUnsupportedDevices', { unsupportedDevices: ['one'] }, [['one']]],

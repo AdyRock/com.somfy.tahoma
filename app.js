@@ -19,6 +19,7 @@ const Tahoma = require('./lib/Tahoma');
 
 const LOCAL_INTERVAL = 3;
 const CLOUD_INTERVAL = 30;
+const LOCAL_TOKEN_SETTINGS_ID = '__local_token__';
 class myApp extends Homey.App
 {
 
@@ -374,7 +375,7 @@ class myApp extends Homey.App
 		{
 			try
 			{
-				if (await this.doLocalLogin(candidate.username, candidate.password, candidate.region))
+				if (await this.doLocalLogin(candidate.username, candidate.password, candidate.region, candidate.localToken || null))
 				{
 					this.localOnly = true;
 
@@ -422,7 +423,8 @@ class myApp extends Homey.App
 			return true;
 		}
 
-		if (username && password && bridgeInfo)
+		const suppliedLocalToken = localToken ? `${localToken}`.trim() : '';
+		if (((username && password) || suppliedLocalToken) && bridgeInfo)
 		{
 			if (this.infoLogEnabled && !quiet)
 			{
@@ -430,13 +432,13 @@ class myApp extends Homey.App
 			}
 
 			let newToken = null;
-			if (localToken)
+			if (suppliedLocalToken)
 			{
 				if (!quiet)
 				{
 					this.logInformation('Using provided local token');
 				}
-				newToken = { token: localToken };
+				newToken = { token: suppliedLocalToken };
 			}
 
 			const bearerForBridge = (this.localBearersByPin && bridgeInfo.pin) ? this.localBearersByPin[bridgeInfo.pin] : this.localBearer;
@@ -516,16 +518,6 @@ class myApp extends Homey.App
 				this.tahomaLocal = localClient;
 			}
 
-			// Login was successful
-			if (persistCredentials)
-			{
-				this.homey.settings.set('username', username);
-				this.homey.settings.set('password', password);
-				this.homey.settings.set('region', region);
-				this.homey.settings.set('localToken', localToken);
-				this.homey.settings.set('localBearer', this.localBearer);
-			}
-
 			try
 			{
 				if (this.infoLogEnabled && !quiet)
@@ -568,13 +560,33 @@ class myApp extends Homey.App
 				return false;
 			}
 
+			if (persistCredentials)
+			{
+				if (username && password)
+				{
+					this.homey.settings.set('username', username);
+					this.homey.settings.set('password', password);
+				}
+				this.homey.settings.set('region', region);
+				this.homey.settings.set('localToken', suppliedLocalToken || localToken);
+				this.homey.settings.set('localBearer', this.localBearer);
+			}
+
+			if (suppliedLocalToken && !username && bridgeInfo && bridgeInfo.pin)
+			{
+				this.homey.settings.set('localTokenPin', bridgePin);
+			}
+
 			if (bridgeInfo && bridgeInfo.pin)
 			{
-				if (persistCredentials)
+				if (persistCredentials && username && password)
 				{
 					this.upsertAccountSession({ username, password, region });
 				}
-				this.linkSessionToBridgePin(username, bridgeInfo.pin);
+				if (username)
+				{
+					this.linkSessionToBridgePin(username, bridgeInfo.pin);
+				}
 			}
 
 			return true;
@@ -625,6 +637,26 @@ class myApp extends Homey.App
 			this.logInformation('getLocalTokens failed', err.message);
 			throw (err);
 		}
+	}
+
+	async generateLocalToken()
+	{
+		const pin = this.normalizeBridgePin(this.localBridgeInfo && this.localBridgeInfo.pin);
+		if (!pin)
+		{
+			throw new Error('No local Somfy gateway has been detected. Enable Developer Mode and check the local network connection.');
+		}
+
+		if (!this.tahomaCloud || !this.tahomaCloud.authenticated)
+		{
+			await this.initSync();
+		}
+		if (!this.tahomaCloud || !this.tahomaCloud.authenticated)
+		{
+			throw new Error('Sign in to your Somfy cloud account before generating a local token.');
+		}
+
+		return this.tahomaCloud.generateLocalToken(pin, `Homey shared token ${Date.now()}`);
 	}
 
 	async deleteLocalToken(uuid)
@@ -1561,13 +1593,15 @@ class myApp extends Homey.App
 	async newLogin_2(username, password, region, localToken, forceLogin = false)
 	{
 		region = region || 'europe';
+		const tokenOnly = !username && !password && !!(localToken && `${localToken}`.trim());
 		const normalizedRequestedUsername = this.normalizeSessionEmail(username);
 		const normalizedCurrentCloudUsername = this.normalizeSessionEmail(this.tahomaCloud && this.tahomaCloud.username ? this.tahomaCloud.username : '');
 		const normalizedCurrentLocalUsername = this.normalizeSessionEmail(this.tahomaLocal && this.tahomaLocal.username ? this.tahomaLocal.username : '');
 		const switchCloudAccount = !!(normalizedRequestedUsername && normalizedCurrentCloudUsername && (normalizedRequestedUsername !== normalizedCurrentCloudUsername));
 		const switchLocalAccount = !!(normalizedRequestedUsername && normalizedCurrentLocalUsername && (normalizedRequestedUsername !== normalizedCurrentLocalUsername));
-		const needsCloudLogin = !!(this.tahomaCloud && (!this.tahomaCloud.authenticated || forceLogin || switchCloudAccount));
+		const needsCloudLogin = !!(!tokenOnly && this.tahomaCloud && (!this.tahomaCloud.authenticated || forceLogin || switchCloudAccount));
 		let cloudAuthenticated = !needsCloudLogin && this.tahomaCloud ? this.tahomaCloud.authenticated : false;
+		let localAuthenticated = false;
 
 		// Stop the timer so periodic updates don't happen while changing login
 		if (this.loginTimerId)
@@ -1612,7 +1646,7 @@ class myApp extends Homey.App
 					await this.stopSync('local');
 
 					// Need to get a local bearer token
-					await this.doLocalLogin(username, password, region, localToken);
+					localAuthenticated = await this.doLocalLogin(username, password, region, localToken);
 				}
 				catch (error)
 				{
@@ -1630,6 +1664,10 @@ class myApp extends Homey.App
 
 		// Start the sync process
 		this.startSync();
+		if (tokenOnly)
+		{
+			return localAuthenticated;
+		}
 		if (needsCloudLogin)
 		{
 			return cloudAuthenticated || (this.tahomaLocal && this.tahomaLocal.authenticated);
@@ -5017,12 +5055,13 @@ class myApp extends Homey.App
 		const addCandidate = (username, password, region, localToken) =>
 		{
 			const normalized = this.normalizeSessionEmail(username);
-			if (!normalized || !password)
+			const token = localToken ? `${localToken}`.trim() : '';
+			if ((!normalized || !password) && !token)
 			{
 				return;
 			}
 
-			const key = `${normalized}|${region || 'europe'}`;
+			const key = `${normalized}|${region || 'europe'}|${token}`;
 			if (seen.has(key))
 			{
 				return;
@@ -5031,13 +5070,14 @@ class myApp extends Homey.App
 			seen.add(key);
 			candidates.push({
 				username: normalized,
-				password,
+				password: password || '',
 				region: region || 'europe',
-				localToken: localToken || '',
+				localToken: token,
 			});
 		};
 
 		const normalizedPreferredBridgePin = this.normalizeBridgePin(preferredBridgePin || '');
+		const localTokenPin = this.normalizeBridgePin(this.homey.settings.get('localTokenPin') || '');
 		const sessions = this.getAccountSessions();
 		let bridgeScopedSessionUsernames = null;
 		if (normalizedPreferredBridgePin)
@@ -5057,6 +5097,13 @@ class myApp extends Homey.App
 		}
 
 		addCandidate(this.homey.settings.get('username'), this.homey.settings.get('password'), this.homey.settings.get('region'), this.homey.settings.get('localToken'));
+		if (!this.homey.settings.get('username') || !this.homey.settings.get('password'))
+		{
+			if (!localTokenPin || (localTokenPin === normalizedPreferredBridgePin))
+			{
+				addCandidate('', '', this.homey.settings.get('region'), this.homey.settings.get('localToken'));
+			}
+		}
 
 		for (const session of sessions)
 		{
@@ -5068,12 +5115,22 @@ class myApp extends Homey.App
 
 		if (bridgeScopedSessionUsernames)
 		{
-			if (bridgeScopedSessionUsernames.size === 0)
+			const scopedCandidates = candidates.filter((candidate) =>
+			{
+				if (candidate.username)
+				{
+					return bridgeScopedSessionUsernames.has(candidate.username);
+				}
+
+				return !!candidate.localToken
+					&& (!localTokenPin || (localTokenPin === normalizedPreferredBridgePin));
+			});
+			if (scopedCandidates.length === 0)
 			{
 				return [];
 			}
 
-			return candidates.filter((candidate) => bridgeScopedSessionUsernames.has(candidate.username));
+			return scopedCandidates;
 		}
 
 		return candidates;
@@ -5506,18 +5563,41 @@ class myApp extends Homey.App
 		this.migrateLegacyCredentialsToSessions();
 		const primaryUsername = this.normalizeSessionEmail(this.homey.settings.get('username'));
 
-		return this.getAccountSessions().map((session) => ({
+		const sessions = this.getAccountSessions().map((session) => ({
 			username: session.username,
 			region: session.region || 'europe',
 			hasLocalToken: !!(session.localToken && `${session.localToken}`.trim()),
 			isPrimary: (this.normalizeSessionEmail(session.username) === primaryUsername) && !!primaryUsername,
 			lastUsed: session.lastUsed,
 		}));
+		if (!primaryUsername && !this.homey.settings.get('password') && this.homey.settings.get('localToken'))
+		{
+			sessions.push({
+				settingsId: LOCAL_TOKEN_SETTINGS_ID,
+				username: '',
+				region: this.homey.settings.get('region') || 'europe',
+				hasLocalToken: true,
+				isPrimary: false,
+				isLocalOnly: true,
+			});
+		}
+		return sessions;
 	}
 
 	// Full details (including password) for the Settings page edit/add popup.
 	getAccountSessionDetails(username)
 	{
+		if (username === LOCAL_TOKEN_SETTINGS_ID)
+		{
+			const localAccount = this.getAccountSessionsForSettings().find((session) => session.settingsId === LOCAL_TOKEN_SETTINGS_ID);
+			if (!localAccount)
+			{
+				throw new Error('Local token connection not found');
+			}
+			return {
+				username: '', password: '', region: localAccount.region, localToken: this.homey.settings.get('localToken'), isPrimary: false, isLocalOnly: true,
+			};
+		}
 		const normalized = this.normalizeSessionEmail(username);
 		const primaryUsername = this.normalizeSessionEmail(this.homey.settings.get('username'));
 		const session = normalized ? this.getSessionByEmail(normalized) : null;
@@ -5546,6 +5626,58 @@ class myApp extends Homey.App
 	})
 	{
 		const normalized = this.normalizeSessionEmail(username);
+		const token = localToken ? `${localToken}`.trim() : '';
+		if ((originalUsername === LOCAL_TOKEN_SETTINGS_ID) && (normalized || password))
+		{
+			throw new Error('Add a separate account to use Somfy credentials');
+		}
+		if (!normalized && !password)
+		{
+			if (!token)
+			{
+				throw new Error('Enter Somfy credentials or a local token');
+			}
+
+			const localRegion = region || 'europe';
+			if (this.localBridgeInfo && this.localBridgeInfo.pin && this.tahomaLocal)
+			{
+				const authenticated = await this.newLogin_2('', '', localRegion, token, true);
+				if (!authenticated)
+				{
+					const bridgePin = this.normalizeBridgePin(this.localBridgeInfo.pin);
+					const localClient = this.tahomaLocalsByPin && this.tahomaLocalsByPin[bridgePin];
+					const localError = localClient && localClient.lastLocalTokenError;
+					if (localError && (localError.statusCode === 401 || localError.statusCode === 403))
+					{
+						throw new Error(`The local gateway rejected the token (HTTP ${localError.statusCode}). Check the token and its gateway.`);
+					}
+					throw new Error('Unable to authenticate with the local bridge');
+				}
+			}
+			else
+			{
+				this.homey.settings.set('localToken', token);
+				this.homey.settings.set('region', localRegion);
+				if (this.localBridgeInfo && this.localBridgeInfo.pin)
+				{
+					this.homey.settings.set('localTokenPin', this.normalizeBridgePin(this.localBridgeInfo.pin));
+				}
+				else
+				{
+					this.homey.settings.unset('localTokenPin');
+				}
+			}
+
+			return {
+				username: '', password: '', region: localRegion, localToken: token, isPrimary: false, isLocalOnly: true,
+			};
+		}
+
+		if (!!normalized !== !!password)
+		{
+			throw new Error('Enter both a valid email address and password, or leave both empty to use a local token');
+		}
+
 		if (!this.isValidSessionEmail(normalized))
 		{
 			throw new Error('Please enter a valid email address');
@@ -5563,7 +5695,7 @@ class myApp extends Homey.App
 
 		if (shouldBePrimary)
 		{
-			const authenticated = await this.newLogin_2(normalized, password, region, localToken, true);
+			const authenticated = await this.newLogin_2(normalized, password, region, token, true);
 			if (!authenticated)
 			{
 				throw new Error('Unable to authenticate with Somfy cloud or the local bridge');
@@ -5579,7 +5711,7 @@ class myApp extends Homey.App
 		}
 
 		this.upsertAccountSession({
-			username: normalized, password, region, localToken,
+			username: normalized, password, region, localToken: token,
 		});
 
 		if (normalizedOriginal && (normalizedOriginal !== normalized))
@@ -5594,6 +5726,46 @@ class myApp extends Homey.App
 	// recently used remaining account to primary (if any are left).
 	async deleteAccountSession(username, force = false)
 	{
+		if (username === LOCAL_TOKEN_SETTINGS_ID)
+		{
+			const localAccount = this.getAccountSessionsForSettings().find((session) => session.settingsId === LOCAL_TOKEN_SETTINGS_ID);
+			if (!localAccount)
+			{
+				return { removed: false, notFound: true };
+			}
+			const token = this.homey.settings.get('localToken');
+			await this.stopSync('local');
+			this.homey.settings.unset('localToken');
+			this.homey.settings.unset('localTokenPin');
+			if (this.homey.settings.get('localBearer') === token)
+			{
+				this.homey.settings.unset('localBearer');
+			}
+			if (this.localBearer === token)
+			{
+				this.localBearer = null;
+				this.localAuthenticatedBridgePin = '';
+			}
+			for (const [pin, bearer] of Object.entries(this.localBearersByPin || {}))
+			{
+				if (bearer === token)
+				{
+					delete this.localBearersByPin[pin];
+				}
+			}
+			this.homey.settings.set('localBearersByPin', this.localBearersByPin || {});
+			const localClients = new Set([this.tahomaLocal, ...Object.values(this.tahomaLocalsByPin || {})]);
+			for (const client of localClients)
+			{
+				if (client && client.localToken === token)
+				{
+					client.localToken = '';
+					client.authenticated = false;
+				}
+			}
+			await this.startSync();
+			return { removed: true };
+		}
 		const normalized = this.normalizeSessionEmail(username);
 		if (!this.isValidSessionEmail(normalized))
 		{
