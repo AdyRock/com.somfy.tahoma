@@ -1048,5 +1048,8 @@
 	},
 	"4.0.172": {
 		"en": "Added position feedback, percentage positioning and MY position support for Connectivity Kit ogp:Shutter devices. Added open/closed feedback and pedestrian-position alias support for ogp:Gate devices, including existing devices paired as Gate / Garage Door Opener (RTS). Added support for OGP HVAC zones and temperature sensors. Fixed automatic cloud login retries so they respect OAuth cooldowns. Improved OAuth failure logs with sanitized server response details and request IDs."
+	},
+	"4.0.173": {
+		"en": "Send Log now requests contact details (email address or forum ID) and an issue description, and includes them with the submitted log."
 	}
 }

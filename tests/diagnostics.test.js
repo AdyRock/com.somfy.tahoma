@@ -68,18 +68,28 @@ for (const type of ['infoLog', 'deviceLog', 'eventLog'])
 	{
 		const { app, settings, messages, failMail } = create();
 		settings[type] = { test: 'diagnostic data' };
-		const result = await app.sendLog(type);
+		const reportDetails = { contact: 'forum-user', description: 'The blind state flips unexpectedly.' };
+		const result = await app.sendLog(type, reportDetails);
 		assert.equal(result.message, 'test-hash');
 		assert.equal(messages.length, 1);
 		assert.match(messages[0].subject, /test-hash/);
 		assert.match(messages[0].text, /diagnostic data/);
+		assert.match(messages[0].text, /Contact: forum-user/);
+		assert.match(messages[0].text, /Issue description:\nThe blind state flips unexpectedly\./);
 		const error = new Error('mail unavailable');
 		failMail(error);
-		const failed = await app.sendLog(type);
+		const failed = await app.sendLog(type, reportDetails);
 		assert.equal(failed.error, error);
 		assert.equal(failed.message, null);
 	});
 }
+
+test('sending a diagnostic log requires contact details and an issue description', async () =>
+{
+	const { app } = create();
+	await assert.rejects(app.sendLog('deviceLog'), /Contact details and issue description are required/);
+	await assert.rejects(app.sendLog('deviceLog', { contact: 'forum-user' }), /Contact details and issue description are required/);
+});
 
 test('unsupported-device report groups controllable types and surfaces mail failures', async () =>
 {

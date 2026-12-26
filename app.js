@@ -2994,8 +2994,15 @@ class myApp extends Homey.App
 		this.homey.settings.set('eventLog', log);
 	}
 
-	async sendLog(logType)
+	async sendLog(logType, { contact, description } = {})
 	{
+		const contactDetails = typeof contact === 'string' ? contact.trim().replace(/[\r\n]+/g, ' ') : '';
+		const issueDescription = typeof description === 'string' ? description.trim() : '';
+		if (!contactDetails || !issueDescription)
+		{
+			throw new Error('Contact details and issue description are required to send a log');
+		}
+
 		let tries = 5;
 		this.log('Send Log');
 		while (tries-- > 0)
@@ -3022,6 +3029,7 @@ class myApp extends Homey.App
 
 				text = text.replace(/\\n/g, '\n              ');
 				text = text.replace(/\\"/g, '"');
+				text = `Contact: ${contactDetails}\nIssue description:\n${issueDescription}\n\n${text}`;
 
 				subject += `(${this.homeyHash} : ${Homey.manifest.version})`;
 

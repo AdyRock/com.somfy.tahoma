@@ -380,6 +380,23 @@
 			margin-top: 6px !important;
 		}
 
+		#sendLogModal .driver-support-modal-content {
+			display: flex;
+			flex-direction: column;
+			gap: 8px;
+		}
+
+		#sendLogModal .field.row {
+			display: flex;
+			flex-direction: column;
+			gap: 4px;
+		}
+
+		#sendLogModal .field.row.send-log-modal-actions {
+			flex-direction: row;
+			margin-top: 6px !important;
+		}
+
 		.driver-support-modal-overlay {
 			position: fixed;
 			inset: 0;
@@ -650,6 +667,31 @@
 		</div>
 	</div>
 
+	<div id="sendLogModal" class="driver-support-modal-overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="sendLogModalTitle">
+		<div class="driver-support-modal">
+			<div class="driver-support-modal-header">
+				<h3 id="sendLogModalTitle" class="driver-support-modal-title"></h3>
+				<button id="sendLogModalClose" class="driver-support-modal-close" type="button" aria-label="Close">&times;</button>
+			</div>
+			<form id="sendLogForm" class="driver-support-modal-content">
+				<p id="sendLogModalPrompt"></p>
+				<p id="sendLogModalResponse" role="alert"></p>
+				<div class="field row">
+					<label class="homey-form-label" for="sendLogContact" id="sendLogContactLabel"></label>
+					<input class="homey-form-input" id="sendLogContact" type="text" required />
+				</div>
+				<div class="field row">
+					<label class="homey-form-label" for="sendLogDescription" id="sendLogDescriptionLabel"></label>
+					<textarea class="homey-form-input" id="sendLogDescription" rows="5" required></textarea>
+				</div>
+				<div class="field row send-log-modal-actions">
+					<button class="homey-button-primary-full" id="sendLogSubmit" type="submit"></button>
+					<button class="homey-button-primary-full" id="sendLogCancel" type="button"></button>
+				</div>
+			</form>
+		</div>
+	</div>
+
 	<div id="accountModal" class="driver-support-modal-overlay is-hidden" role="dialog" aria-modal="true" aria-labelledby="accountModalTitle">
 		<div class="driver-support-modal">
 			<div class="driver-support-modal-header">
@@ -770,6 +812,22 @@
 		var eventLogEnabledElement = document.getElementById('eventLogEnabled');
 		var clearEventLogElement = document.getElementById('clearEventLog');
 		var sendEventLogElement = document.getElementById('sendEventLog');
+
+		// Send log modal
+		var sendLogModalElement = document.getElementById('sendLogModal');
+		var sendLogModalTitleElement = document.getElementById('sendLogModalTitle');
+		var sendLogModalPromptElement = document.getElementById('sendLogModalPrompt');
+		var sendLogModalResponseElement = document.getElementById('sendLogModalResponse');
+		var sendLogModalCloseElement = document.getElementById('sendLogModalClose');
+		var sendLogFormElement = document.getElementById('sendLogForm');
+		var sendLogContactElement = document.getElementById('sendLogContact');
+		var sendLogContactLabelElement = document.getElementById('sendLogContactLabel');
+		var sendLogDescriptionElement = document.getElementById('sendLogDescription');
+		var sendLogDescriptionLabelElement = document.getElementById('sendLogDescriptionLabel');
+		var sendLogSubmitElement = document.getElementById('sendLogSubmit');
+		var sendLogCancelElement = document.getElementById('sendLogCancel');
+		var sendLogEndpoint = '';
+		var sendLogShowId = false;
 
 		// Local Tokens tab
 		var localTokensElement = document.getElementById('localTokensData');
@@ -1158,6 +1216,91 @@
 				}
 			});
 
+			function closeSendLogModal()
+			{
+				sendLogModalElement.classList.add('is-hidden');
+			}
+
+			function openSendLogModal(endpoint, showId)
+			{
+				sendLogEndpoint = endpoint;
+				sendLogShowId = showId;
+				sendLogFormElement.reset();
+				sendLogModalResponseElement.textContent = '';
+				sendLogModalResponseElement.style.color = '';
+				sendLogSubmitElement.disabled = false;
+				sendLogModalElement.classList.remove('is-hidden');
+				sendLogContactElement.focus();
+			}
+
+			function submitSendLog()
+			{
+				var contact = sendLogContactElement.value.trim();
+				var description = sendLogDescriptionElement.value.trim();
+				if (!contact || !description)
+				{
+					sendLogModalResponseElement.style.color = 'red';
+					sendLogModalResponseElement.textContent = tr('settings.send_log_fields_required', 'Enter your email address or forum ID and describe the issue.');
+					(!contact ? sendLogContactElement : sendLogDescriptionElement).focus();
+					return;
+				}
+
+				sendLogSubmitElement.disabled = true;
+				waitCursor(true);
+				Homey.api('POST', sendLogEndpoint,
+				{
+					contact,
+					description,
+				}, function(err, result)
+				{
+					sendLogSubmitElement.disabled = false;
+					waitCursor(false);
+					if (err)
+					{
+						Homey.alert(err);
+						return;
+					}
+
+					closeSendLogModal();
+					if (sendLogShowId)
+					{
+						Homey.alert(`${tr('settings.log_sent_with_id_prefix', 'Log sent successfully. Please contact @Adrian_Rockall on the forum with the log ID: ')}${result.message}${tr('settings.log_sent_with_id_suffix', ' and explain the issue')}`);
+					}
+					else
+					{
+						Homey.alert(tr('settings.log_sent_successfully', 'Log sent successfully'));
+					}
+				});
+			}
+
+			sendLogModalTitleElement.textContent = tr('settings.send_log_title', 'Send diagnostic log');
+			sendLogModalPromptElement.textContent = tr('settings.send_log_prompt', 'Your contact details and issue description will be emailed with this log to the developer.');
+			sendLogContactLabelElement.textContent = tr('settings.send_log_contact', 'Email address or forum ID');
+			sendLogDescriptionLabelElement.textContent = tr('settings.send_log_description', 'Describe the issue');
+			sendLogSubmitElement.textContent = tr('settings.send_log_submit', 'Send log');
+			sendLogCancelElement.textContent = tr('settings.send_log_cancel', 'Cancel');
+			sendLogModalCloseElement.addEventListener('click', closeSendLogModal);
+			sendLogCancelElement.addEventListener('click', closeSendLogModal);
+			sendLogModalElement.addEventListener('click', function(event)
+			{
+				if (event.target === sendLogModalElement)
+				{
+					closeSendLogModal();
+				}
+			});
+			sendLogFormElement.addEventListener('submit', function(event)
+			{
+				event.preventDefault();
+				submitSendLog();
+			});
+			document.addEventListener('keydown', function(event)
+			{
+				if ((event.key === 'Escape') && !sendLogModalElement.classList.contains('is-hidden'))
+				{
+					closeSendLogModal();
+				}
+			});
+
 			Homey.on('settings.set', function(param)
 			{
 				if (param === 'infoLog')
@@ -1356,28 +1499,7 @@
 				{
 					return Homey.alert(tr('settings.no_data_to_send', 'No data to send'));
 				}
-				Homey.confirm(tr('settings.confirm_send_device_log', 'Send the device log contents to the developer?'), null, function(e, ok)
-				{
-					if (ok)
-					{
-						waitCursor(true);
-						Homey.api('POST', '/SendDeviceLog/',
-						{
-							notify: true
-						}, function(err, result)
-						{
-							if (err)
-							{
-								Homey.alert(err);
-							}
-							else
-							{
-								Homey.alert(`${tr('settings.log_sent_with_id_prefix', 'Log sent successfully. Please contact @Adrian_Rockall on the forum with the log ID: ')}${result.message}${tr('settings.log_sent_with_id_suffix', ' and explain the issue')}`);
-							}
-							waitCursor(false);
-						});
-					}
-				});
+				openSendLogModal('/SendDeviceLog/', true);
 			});
 
 			sendInfoLogElement.addEventListener('click', function(e)
@@ -1387,28 +1509,7 @@
 					return Homey.alert(tr('settings.no_data_to_send', 'No data to send'));
 				}
 
-				Homey.confirm(tr('settings.confirm_send_info_log', 'Send the error log contents to the developer?'), null, function(e, ok)
-				{
-					if (ok)
-					{
-						waitCursor(true);
-						Homey.api('POST', '/sendInfoLog/',
-						{
-							notify: true
-						}, function(err, result)
-						{
-							if (err)
-							{
-								Homey.alert(err);
-							}
-							else
-							{
-								Homey.alert(`${tr('settings.log_sent_with_id_prefix', 'Log sent successfully. Please contact @Adrian_Rockall on the forum with the log ID: ')}${result.message}${tr('settings.log_sent_with_id_suffix', ' and explain the issue')}`);
-							}
-							waitCursor(false);
-						});
-					}
-				});
+				openSendLogModal('/sendInfoLog/', true);
 			});
 
 			sendEventLogElement.addEventListener('click', function(e)
@@ -1417,28 +1518,7 @@
 				{
 					return Homey.alert(tr('settings.no_data_to_send', 'No data to send'));
 				}
-				Homey.confirm(tr('settings.confirm_send_event_log', 'Send the event log contents to the developer?'), null, function(e, ok)
-				{
-					if (ok)
-					{
-						waitCursor(true);
-						Homey.api('POST', '/SendEventLog/',
-						{
-							notify: true
-						}, function(err, result)
-						{
-							if (err)
-							{
-								Homey.alert(err);
-							}
-							else
-							{
-								Homey.alert(tr('settings.log_sent_successfully', 'Log sent successfully'));
-							}
-							waitCursor(false);
-						});
-					}
-				});
+				openSendLogModal('/SendEventLog/', false);
 			});
 
 			generateLocalTokenElement.addEventListener('click', function(e)

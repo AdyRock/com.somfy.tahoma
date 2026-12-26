@@ -33,15 +33,15 @@ module.exports = {
 	},
 	async SendDeviceLog({ homey, body })
 	{
-		return homey.app.sendLog('deviceLog');
+		return homey.app.sendLog('deviceLog', body || {});
 	},
 	async SendInfoLog({ homey, body })
 	{
-		return homey.app.sendLog('infoLog');
+		return homey.app.sendLog('infoLog', body || {});
 	},
 	async SendEventLog({ homey, body })
 	{
-		return homey.app.sendLog('eventLog');
+		return homey.app.sendLog('eventLog', body || {});
 	},
 	async GetLocalTokens({ homey, body })
 	{
