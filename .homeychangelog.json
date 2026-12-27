@@ -1051,5 +1051,8 @@
 	},
 	"4.0.173": {
 		"en": "Send Log now requests contact details (email address or forum ID) and an issue description, and includes them with the submitted log."
+	},
+	"4.0.174": {
+		"en": "Fixed horizontal awning state feedback so a fully retracted awning remains up when Invert Up/Down is enabled."
 	}
 }

@@ -173,6 +173,26 @@ class HorizontalAwningDevice extends WindowCoveringsDevice
 		setImmediate(() => this.sync());
 	}
 
+	getWindowcoveringsStateForClosure(value)
+	{
+		const closure = Number(value);
+		if ((typeof value !== 'number' && typeof value !== 'string')
+			|| String(value).trim() === '' || !Number.isFinite(closure) || closure < 0 || closure > 100)
+		{
+			throw new Error(`Invalid ${this.positionStateName}: ${value}`);
+		}
+
+		if (closure === 0)
+		{
+			return 'up';
+		}
+		if (closure === 100)
+		{
+			return 'down';
+		}
+		return 'idle';
+	}
+
 	checkLockSate()
 	{
 		if (!this || typeof this._checkLockSate !== 'function')

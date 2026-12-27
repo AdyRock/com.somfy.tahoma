@@ -398,6 +398,20 @@ test('io Awning Valance inversion works at startup and after changing settings',
 	}
 });
 
+test('horizontal awning deployment state preserves the retracted up state when inverted', async () =>
+{
+	for (const invertUpDown of [false, true])
+	{
+		const device = create('drivers\\io_horizontal_awning\\device.js', 'io:HorizontalAwningIOComponent',
+			['windowcoverings_state', 'windowcoverings_set'], { invertUpDown });
+		await device.onInit();
+
+		assert.equal(device.getWindowcoveringsStateForClosure(0), 'up');
+		assert.equal(device.getWindowcoveringsStateForClosure(100), 'down');
+		assert.equal(device.getWindowcoveringsStateForClosure(50), 'idle');
+	}
+});
+
 test('legacy RTS blind and awning commands remain unchanged', async () =>
 {
 	for (const [filename, controllableName] of [
