@@ -1054,5 +1054,8 @@
 	},
 	"4.0.174": {
 		"en": "Fixed horizontal awning state feedback so a fully retracted awning remains up when Invert Up/Down is enabled."
+	},
+	"4.0.175": {
+		"en": "Fixed Somfy Connected Thermostat temperature control and target temperature feedback. Added battery, temperature and humidity readings to the thermostat, updated its image and icon, and fixed account routing for related device components."
 	}
 }

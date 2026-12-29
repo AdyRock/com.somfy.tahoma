@@ -35,7 +35,7 @@
     "ru": "Сердце вашего умного дома",
     "ko": "스마트 홈의 중심"
   },
-  "version": "4.0.174",
+  "version": "4.0.175",
   "compatibility": ">=12.0.0",
   "permissions": [
     "homey:manager:api"
@@ -16741,7 +16741,9 @@
       },
       "capabilities": [
         "target_temperature",
-        "measure_battery"
+        "measure_battery",
+        "measure_temperature",
+        "measure_humidity"
       ],
       "capabilitiesOptions": {
         "target_temperature": {

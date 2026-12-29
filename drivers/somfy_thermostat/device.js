@@ -6,35 +6,36 @@ const SensorDevice = require('../SensorDevice');
 
 const CapabilitiesXRef = [
 	{
-		homeyName: 'target_temperature',
-		somfyNameGet: 'core:TargetTemperatureState',
-		somfyNameSet: [],
-	},
-	{
 		homeyName: 'measure_battery',
 		somfyNameGet: 'core:BatteryLevelState',
 		somfyNameSet: [],
 	},
-];
-
-const HeatingModes = [
-	'atHomeMode',
-	'awayMode',
-	'freezeMode',
-	'geofencingMode',
-	'manualMode',
-	'sleepingMode',
-	'suddenDropMode',
+	{
+		homeyName: 'measure_temperature',
+		somfyNameGet: 'core:TemperatureState',
+		somfyNameSet: [],
+	},
+	{
+		homeyName: 'measure_humidity',
+		somfyNameGet: 'core:RelativeHumidityState',
+		somfyNameSet: [],
+	},
 ];
 
 class SomfyThermostatDevice extends SensorDevice
 {
 	async onInit()
 	{
+		this.combineSubURLs = true;
+		this.targetStates = {};
+		await super.onInit(CapabilitiesXRef);
 		this.boostSync = true;
-		this.heatingMode = null;
-		await super.onInit();
 		this.registerCapabilityListener('target_temperature', this.onCapabilityTargetTemperature.bind(this));
+	}
+
+	async onAdded()
+	{
+		await this.syncEvents(null);
 	}
 
 	async onCapabilityTargetTemperature(value, opts)
@@ -45,26 +46,9 @@ class SomfyThermostatDevice extends SensorDevice
 			return;
 		}
 
-		let heatingMode;
-		({ heatingMode } = this);
-		if (!HeatingModes.includes(heatingMode))
-		{
-			const states = await this.getStates();
-			const modeState = Array.isArray(states)
-				? states.find((state) => state && state.name === 'somfythermostat:HeatingModeState')
-				: null;
-			const { value: stateHeatingMode } = modeState || {};
-			heatingMode = stateHeatingMode || null;
-		}
-
-		if (!HeatingModes.includes(heatingMode))
-		{
-			throw new Error('Unable to set thermostat temperature: heating mode is unavailable');
-		}
-
 		const action = {
-			name: 'setModeTemperature',
-			parameters: [heatingMode, value],
+			name: 'setDerogation',
+			parameters: [value, 'further_notice'],
 		};
 		const deviceData = this.getData();
 		const result = await this.homey.app.executeDeviceAction(deviceData.label, deviceData.deviceURL, action, this.boostSync);
@@ -82,36 +66,108 @@ class SomfyThermostatDevice extends SensorDevice
 		}
 	}
 
+	async getStates()
+	{
+		let states = await super.getStates();
+		if (!Array.isArray(states))
+		{
+			return states;
+		}
+
+		this.updateTargetStates(states);
+		this.targetSyncPending = true;
+		const humidityURL = this.getDeviceUrl(3);
+		if (humidityURL)
+		{
+			try
+			{
+				const humidityStates = await this.homey.app.getDeviceStates(humidityURL);
+				if (Array.isArray(humidityStates))
+				{
+					states = states.concat(humidityStates);
+				}
+			}
+			catch (error)
+			{
+				this.logInformationSafe(this.getName(), {
+					message: 'Failed to read thermostat humidity states',
+					stack: error,
+				});
+			}
+		}
+		return states;
+	}
+
+	updateTargetStates(states)
+	{
+		let changed = false;
+		for (const state of states)
+		{
+			if (state && ['core:TargetTemperatureState', 'core:DerogatedTargetTemperatureState', 'core:DerogationActivationState'].includes(state.name))
+			{
+				this.targetStates[state.name] = state.value;
+				changed = true;
+			}
+		}
+		return changed;
+	}
+
+	async syncTargetTemperature()
+	{
+		const name = this.targetStates['core:DerogationActivationState'] === 'active'
+			? 'core:DerogatedTargetTemperatureState' : 'core:TargetTemperatureState';
+		const value = this.targetStates[name];
+		if (typeof value === 'number' && Number.isFinite(value) && this.getCapabilityValue('target_temperature') !== value)
+		{
+			await this.setCapabilityValue('target_temperature', value);
+		}
+	}
+
 	async syncEvents(events, local)
 	{
 		if (events === null)
 		{
-			const states = await this.getStates();
-			const modeState = Array.isArray(states)
-				? states.find((state) => state && state.name === 'somfythermostat:HeatingModeState')
-				: null;
-			const { value: stateHeatingMode } = modeState || {};
-			if (HeatingModes.includes(stateHeatingMode))
+			this.targetSyncPending = false;
+			await this.syncEventsList(null, CapabilitiesXRef, local);
+			if (this.targetSyncPending)
 			{
-				this.heatingMode = stateHeatingMode;
+				await this.syncTargetTemperature();
 			}
+			return;
 		}
-		else
+
+		if (Array.isArray(events))
 		{
+			const deviceURL = this.getDeviceUrl();
+			if (!local && this.homey.app.isLocalDevice(this.getDeviceUrl(0), this.combineSubURLs))
+			{
+				return;
+			}
+
 			for (const event of events)
 			{
-				if (event && event.name === 'DeviceStateChangedEvent'
-					&& this.isRelatedDeviceURL(event.deviceURL, this.getDeviceUrl())
-					&& Array.isArray(event.deviceStates))
+				if (!event || event.name !== 'DeviceStateChangedEvent' || !Array.isArray(event.deviceStates))
 				{
-					const modeState = event.deviceStates.find((state) => state && state.name === 'somfythermostat:HeatingModeState');
-					const { value: stateHeatingMode } = modeState || {};
-					if (HeatingModes.includes(stateHeatingMode))
+					await this.syncEventsList([event], CapabilitiesXRef, local);
+					continue;
+				}
+				if (event.deviceURL === deviceURL && this.updateTargetStates(event.deviceStates))
+				{
+					await this.syncTargetTemperature();
+				}
+				await this.syncEventsList([event], CapabilitiesXRef, local);
+				if (this.isRelatedDeviceURL(event.deviceURL, deviceURL))
+				{
+					for (const entry of CapabilitiesXRef)
 					{
-						this.heatingMode = stateHeatingMode;
+						if (event.deviceStates.some((state) => state && state.name === entry.somfyNameGet && state.value === 0))
+						{
+							await this.triggerCapabilityListener(entry.homeyName, 0, { fromCloudSync: true });
+						}
 					}
 				}
 			}
+			return;
 		}
 
 		await this.syncEventsList(events, CapabilitiesXRef, local);

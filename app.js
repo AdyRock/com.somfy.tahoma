@@ -5067,8 +5067,11 @@ class myApp extends Homey.App
 
 	getDeviceSessionUsername(deviceURL)
 	{
+		let relatedSessionUsername = '';
+		let conflictingSessions = false;
 		try
 		{
+			const rootURL = (typeof deviceURL === 'string') ? deviceURL.split('#')[0] : '';
 			const drivers = this.homey.drivers.getDrivers();
 			for (const driver of Object.values(drivers))
 			{
@@ -5081,11 +5084,27 @@ class myApp extends Homey.App
 						continue;
 					}
 
-					if ((data.deviceURL === deviceURL) || (deviceURL && data.deviceURL && data.deviceURL.startsWith(`${deviceURL}#`)) || (data.deviceURL && data.deviceURL.indexOf('#') > 0 && data.deviceURL.split('#')[0] === deviceURL))
+					if (data.deviceURL === deviceURL)
 					{
 						const settings = (typeof device.getSettings === 'function') ? device.getSettings() : {};
 						const sessionUsername = settings ? settings.sessionUsername : null;
 						return this.normalizeSessionEmail(sessionUsername);
+					}
+
+					if (rootURL && typeof data.deviceURL === 'string'
+						&& data.deviceURL.split('#')[0] === rootURL
+						&& (deviceURL.includes('#') || data.deviceURL.includes('#')))
+					{
+						const settings = (typeof device.getSettings === 'function') ? device.getSettings() : {};
+						const sessionUsername = this.normalizeSessionEmail(settings ? settings.sessionUsername : null);
+						if (sessionUsername && relatedSessionUsername && sessionUsername !== relatedSessionUsername)
+						{
+							conflictingSessions = true;
+						}
+						else if (sessionUsername)
+						{
+							relatedSessionUsername = sessionUsername;
+						}
 					}
 				}
 			}
@@ -5093,9 +5112,17 @@ class myApp extends Homey.App
 		catch (error)
 		{
 			this.logInformation('getDeviceSessionUsername', error.message ? error.message : error);
+			return '';
 		}
 
-		return '';
+		if (conflictingSessions)
+		{
+			const error = new Error('Related device components belong to multiple accounts');
+			this.logInformation('getDeviceSessionUsername', error.message);
+			throw error;
+		}
+
+		return relatedSessionUsername;
 	}
 
 	getLocalConnections()

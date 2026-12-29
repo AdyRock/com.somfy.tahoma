@@ -34,6 +34,10 @@ Newly added devices fetch their current states through the base `onAdded` hook. 
 
 When an existing driver is close but the device metadata differs, include both the advertised `commands` and `states` in the issue. A log containing only the device label or controllable name is generally insufficient to implement reliable support.
 
+The Somfy Connected Thermostat's thermostat, temperature and humidity components use `#1`, `#2` and `#3` respectively. The thermostat driver combines their readings and sets temperatures with an indefinite `setDerogation` override rather than changing a scheduled mode's preset. Its displayed target follows the derogated target while the override is active.
+
+For account routing, an exact paired device URL takes precedence. An unpaired hash component uses the account of its paired siblings only when their configured accounts agree; conflicting accounts are reported rather than silently selecting one.
+
 ## Driver Support recommendations
 
 Only drivers declaring the device's controllable name are candidates (case-insensitive). Each candidate starts with 100 points for that match. Capability checks add 20 points per match, subtract 12 per unmatched capability, and add up to 10 coverage bonus points. This ranks drivers sharing a controllable name; it is not a percentage of actual device support.

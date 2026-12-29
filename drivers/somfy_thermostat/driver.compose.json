@@ -11,7 +11,9 @@
   },
   "capabilities": [
     "target_temperature",
-    "measure_battery"
+    "measure_battery",
+    "measure_temperature",
+    "measure_humidity"
   ],
   "capabilitiesOptions": {
     "target_temperature": {

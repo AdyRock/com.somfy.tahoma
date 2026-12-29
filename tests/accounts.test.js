@@ -505,6 +505,53 @@ test('device cloud routing does not silently substitute the primary when the own
 	assert.equal(await app.getCloudClientForDevice(`io://${pin}/1`), owner);
 });
 
+test('thermostat sibling state reads use the paired component account', async () =>
+{
+	const { app, runtimeDrivers } = createApp({ accountSessions: [session(first), session(second)] });
+	const root = 'somfythermostat://gateway/thermostat';
+	runtimeDrivers.thermostat = {
+		getDevices: () => [device({ deviceURL: `${root}#1` }, { sessionUsername: second.toUpperCase() })],
+	};
+	const calls = [];
+	app.tahomaCloud = {
+		authenticated: true,
+		username: first,
+		getDeviceStates: async (url) => { calls.push(['primary', url]); return []; },
+	};
+	app.tahomaCloudsBySession[second] = {
+		authenticated: true,
+		username: second,
+		getDeviceStates: async (url) => { calls.push(['owner', url]); return []; },
+	};
+	app.ensureLocalConnectionForDevice = async () => false;
+
+	await app.getDeviceStates(`${root}#2`);
+	await app.getDeviceStates(`${root}#3`);
+	assert.deepEqual(calls, [['owner', `${root}#2`], ['owner', `${root}#3`]]);
+	assert.equal(app.getDeviceSessionUsername(root), second);
+	assert.equal(app.getDeviceSessionUsername(`${root}2#2`), '');
+});
+
+test('exact component account takes precedence over sibling accounts', async () =>
+{
+	const { app, runtimeDrivers, logs } = createApp();
+	const root = 'somfythermostat://gateway/thermostat';
+	runtimeDrivers.thermostat = {
+		getDevices: () => [
+			device({ deviceURL: `${root}#1` }, { sessionUsername: first }),
+			device({ deviceURL: `${root}#2` }, { sessionUsername: second }),
+		],
+	};
+	assert.equal(app.getDeviceSessionUsername(`${root}#2`), second);
+	assert.equal(app.getDeviceSessionUsername(`${root}#1`), first);
+	assert.throws(() => app.getDeviceSessionUsername(`${root}#3`), /multiple accounts/i);
+	let called = false;
+	app.tahomaCloud = { authenticated: true, getDeviceStates: async () => { called = true; } };
+	await assert.rejects(app.getDeviceStates(`${root}#3`), /multiple accounts/i);
+	assert.equal(called, false);
+	assert.ok(logs.some(([source, message]) => source === 'getDeviceSessionUsername' && /multiple accounts/i.test(message)));
+});
+
 test('cloud client maps normalize identities and preserve the selected primary', () =>
 {
 	const { app } = createApp();

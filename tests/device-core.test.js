@@ -6,6 +6,7 @@ const { load, createHomey, plain } = require('./helpers/harness');
 
 const Device = load('drivers\\Device.js');
 const url = 'io://1234-5678-9012/123#1';
+const SomfyThermostat = load('drivers\\somfy_thermostat\\device.js', { '../SensorDevice': Device });
 
 function create(DeviceType = Device)
 {
@@ -43,6 +44,122 @@ function create(DeviceType = Device)
 	};
 	return { device, actions, cancellations, ...context };
 }
+
+function createSomfyThermostat()
+{
+	const result = create(SomfyThermostat);
+	const { device } = result;
+	device.data.deviceURL = 'somfy://gateway/thermostat#1';
+	device.capabilities.add('target_temperature');
+	device.homey.app.isLocalDevice = () => false;
+	device.homey.app.isLoggedIn = () => true;
+	device.homey.app.unBoostSync = async () => {};
+	return result;
+}
+
+test('Somfy thermostat sends a manual temperature override without changing a heating preset', async () =>
+{
+	const { device, actions } = createSomfyThermostat();
+	await device.onInit();
+	await device.onCapabilityTargetTemperature(24);
+	assert.deepEqual(plain(actions[0][2]), { name: 'setDerogation', parameters: [24, 'further_notice'] });
+	assert.equal(actions[0][3], true);
+	assert.equal(device.executionCommands[0].name, 'setDerogation');
+	await device.onCapabilityTargetTemperature(23, { fromCloudSync: true });
+	assert.equal(device.values.target_temperature, 23);
+	assert.equal(actions.length, 1);
+	device.homey.app.executeDeviceAction = async () => { throw new Error('command failed'); };
+	await assert.rejects(device.onCapabilityTargetTemperature(25), /command failed/);
+});
+
+test('Somfy thermostat initializes the active target, battery and sibling sensor readings', async () =>
+{
+	const { device, actions } = createSomfyThermostat();
+	const states = {
+		'somfy://gateway/thermostat#1': [
+			{ name: 'core:TargetTemperatureState', value: 21 },
+			{ name: 'core:DerogatedTargetTemperatureState', value: 23 },
+			{ name: 'core:DerogationActivationState', value: 'active' },
+			{ name: 'core:BatteryLevelState', value: 94 },
+		],
+		'somfy://gateway/thermostat#2': [{ name: 'core:TemperatureState', value: 22.5 }],
+		'somfy://gateway/thermostat#3': [{ name: 'core:RelativeHumidityState', value: 55 }],
+	};
+	device.homey.app.getDeviceStates = async (deviceURL) => states[deviceURL];
+	await device.onInit();
+	await device.onAdded();
+	assert.deepEqual(device.values, {
+		measure_battery: 94,
+		measure_temperature: 22.5,
+		measure_humidity: 55,
+		target_temperature: 23,
+	});
+	assert.ok(device.hasCapability('measure_humidity'));
+	assert.ok(device.hasCapability('measure_temperature'));
+	assert.equal(actions.length, 0);
+});
+
+test('Somfy thermostat tracks partial override events and related sensor updates', async () =>
+{
+	const { device } = createSomfyThermostat();
+	device.homey.app.getDeviceStates = async (deviceURL) => (
+		deviceURL.endsWith('#1') ? [
+			{ name: 'core:TargetTemperatureState', value: 21 },
+			{ name: 'core:DerogatedTargetTemperatureState', value: 23 },
+			{ name: 'core:DerogationActivationState', value: 'active' },
+		] : []
+	);
+	await device.onInit();
+	await device.onAdded();
+	const event = (deviceURL, name, value) => ({
+		name: 'DeviceStateChangedEvent', deviceURL, deviceStates: [{ name, value }],
+	});
+	const main = device.data.deviceURL;
+	await device.syncEvents([event(main, 'core:TargetTemperatureState', 20)], true);
+	assert.equal(device.values.target_temperature, 23);
+	await device.syncEvents([event(main, 'core:DerogatedTargetTemperatureState', 24)], true);
+	assert.equal(device.values.target_temperature, 24);
+	await device.syncEvents([event(main, 'core:DerogationActivationState', 'inactive')], true);
+	assert.equal(device.values.target_temperature, 20);
+	device.values.target_temperature = 25;
+	await device.syncEvents([event(main, 'core:BatteryLevelState', 93)], true);
+	assert.equal(device.values.target_temperature, 25);
+	device.values.target_temperature = 20;
+	await device.syncEvents([
+		event('somfy://gateway/thermostat#2', 'core:TemperatureState', 10),
+		event('somfy://gateway/thermostat#2', 'core:TemperatureState', 0),
+		event('somfy://gateway/thermostat#3', 'core:RelativeHumidityState', 0),
+		event('somfy://gateway/other#3', 'core:RelativeHumidityState', 80),
+		event(main, 'core:BatteryLevelState', 0),
+	], true);
+	assert.equal(device.values.measure_temperature, 0);
+	assert.equal(device.values.measure_humidity, 0);
+	assert.equal(device.values.measure_battery, 0);
+	device.homey.app.isLocalDevice = (deviceURL) => deviceURL === 'somfy://gateway/thermostat';
+	await device.syncEvents([event(main, 'core:TargetTemperatureState', 19)], false);
+	assert.equal(device.values.target_temperature, 20);
+});
+
+test('Somfy thermostat does not replace an active target when the override value is unavailable', async () =>
+{
+	const { device } = createSomfyThermostat();
+	device.homey.app.getDeviceStates = async (deviceURL) => (
+		deviceURL.endsWith('#1') ? [
+			{ name: 'core:TargetTemperatureState', value: 21 },
+			{ name: 'core:DerogationActivationState', value: 'active' },
+		] : []
+	);
+	await device.onInit();
+	device.values.target_temperature = 23;
+	await device.onAdded();
+	assert.equal(device.values.target_temperature, 23);
+	await device.syncEvents([{
+		name: 'DeviceStateChangedEvent',
+		deviceURL: device.data.deviceURL,
+		deviceStates: [{ name: 'core:DerogationActivationState', value: 'inactive' }],
+	}], true);
+	assert.equal(device.values.target_temperature, 21);
+});
 
 for (const [index, expected] of [[undefined, url], [0, url.split('#')[0]], [1, url], [2, `${url.split('#')[0]}#2`]])
 {
