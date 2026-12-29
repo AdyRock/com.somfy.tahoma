@@ -258,7 +258,8 @@ class Device extends Homey.Device
 						continue;
 					}
 
-					if (this.getDeviceComponentRoot(relatedDevice.deviceURL) !== rootURL)
+					if (this.getDeviceComponentRoot(relatedDevice.deviceURL) !== rootURL
+						|| !this.isRelatedDeviceURL(relatedDevice.deviceURL, referenceURL))
 					{
 						continue;
 					}
@@ -1090,7 +1091,7 @@ class Device extends Homey.Device
 	}
 
 	// Get all the states for this device from Tahoma
-	async getStates()
+	async getStates(includeSubURLs = true)
 	{
 		const app = this.getAppSafe();
 		if (!app)
@@ -1112,7 +1113,7 @@ class Device extends Homey.Device
 				if (deviceURL)
 				{
 					let states = await app.getDeviceStates(deviceURL);
-					if (!states)
+					if (!states && includeSubURLs)
 					{
 						const url0 = this.getDeviceUrl(0);
 						if (url0 && (deviceURL !== url0))
@@ -1122,7 +1123,7 @@ class Device extends Homey.Device
 						}
 					}
 
-					if (states)
+					if (states && includeSubURLs)
 					{
 						// Get the next sub url if the original url ended with #1
 						const url2 = this.getDeviceUrl(2);

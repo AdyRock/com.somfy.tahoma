@@ -7,6 +7,7 @@ const { load, createHomey, plain } = require('./helpers/harness');
 const Device = load('drivers\\Device.js');
 const url = 'io://1234-5678-9012/123#1';
 const SomfyThermostat = load('drivers\\somfy_thermostat\\device.js', { '../SensorDevice': Device });
+const DanfossThermostat = load('drivers\\danfoss_icon_thermostat\\device.js', { '../SensorDevice': Device });
 
 function create(DeviceType = Device)
 {
@@ -183,6 +184,75 @@ test('component relationships exclude devices whose ID merely shares a prefix', 
 	assert.equal(device.isRelatedDeviceURL(null, url), false);
 	assert.equal(device.getDeviceComponentRoot('invalid'), null);
 	assert.equal(device.getDeviceComponentRoot('zigbee://gateway/123/232'), 'zigbee://gateway/123');
+});
+
+test('Danfoss thermostats only process events for their own component', async () =>
+{
+	const first = create(DanfossThermostat).device;
+	const second = create(DanfossThermostat).device;
+	first.data.deviceURL = 'zigbee://gateway/controller#1';
+	second.data.deviceURL = 'zigbee://gateway/controller#2';
+	for (const device of [first, second])
+	{
+		device.homey.app.isLocalDevice = () => false;
+		await device.onInit();
+		device.values.target_temperature = 18;
+		device.values.measure_temperature = 19;
+	}
+
+	const event = {
+		name: 'DeviceStateChangedEvent',
+		deviceURL: first.data.deviceURL,
+		deviceStates: [
+			{ name: 'core:TargetTemperatureState', value: 22 },
+			{ name: 'core:RoomTemperatureState', value: 21 },
+		],
+	};
+	await first.syncEvents([event], true);
+	await second.syncEvents([event], true);
+	assert.equal(first.values.target_temperature, 22);
+	assert.equal(first.values.measure_temperature, 21);
+	assert.equal(second.values.target_temperature, 18);
+	assert.equal(second.values.measure_temperature, 19);
+	event.deviceURL = second.data.deviceURL;
+	event.deviceStates = [{ name: 'core:TargetTemperatureState', value: 24 }];
+	await first.syncEvents([event], true);
+	await second.syncEvents([event], true);
+	assert.equal(first.values.target_temperature, 22);
+	assert.equal(second.values.target_temperature, 24);
+	assert.equal(first.isRelatedDeviceURL('zigbee://gateway/controller/2', 'zigbee://gateway/controller/1'), false);
+});
+
+test('Danfoss full refresh does not read or borrow states from other components', async () =>
+{
+	const { device } = create(DanfossThermostat);
+	const root = 'zigbee://gateway/controller';
+	device.data.deviceURL = `${root}#1`;
+	device.homey.app.isLoggedIn = () => true;
+	const calls = [];
+	device.homey.app.getDeviceStates = async (deviceURL) =>
+	{
+		calls.push(deviceURL);
+		return deviceURL === `${root}#1` ? [{ name: 'core:RoomTemperatureState', value: 19 }] : [
+			{ name: 'core:TargetTemperatureState', value: 25 },
+			{ name: 'core:BatteryLevelState', value: 95 },
+		];
+	};
+	device.homey.app.getDeviceData = async () => [{
+		deviceURL: `${root}#2`,
+		states: [{ name: 'core:BatteryLevelState', value: 95 }],
+	}];
+	await device.onInit();
+	await device.onAdded();
+	assert.deepEqual(calls, [`${root}#1`]);
+	assert.equal(device.values.measure_temperature, 19);
+	assert.equal(device.values.target_temperature, undefined);
+	assert.equal(device.values.measure_battery, undefined);
+
+	calls.length = 0;
+	device.homey.app.getDeviceStates = async (deviceURL) => { calls.push(deviceURL); return null; };
+	await device.syncEvents(null, true);
+	assert.deepEqual(calls, [`${root}#1`]);
 });
 
 for (const [value, xref, expected] of [

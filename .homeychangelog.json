@@ -1057,5 +1057,8 @@
 	},
 	"4.0.175": {
 		"en": "Fixed Somfy Connected Thermostat temperature control and target temperature feedback. Added battery, temperature and humidity readings to the thermostat, updated its image and icon, and fixed account routing for related device components."
+	},
+	"4.0.176": {
+		"en": "Fixed Danfoss Icon thermostats showing temperatures from other thermostats connected to the same controller."
 	}
 }

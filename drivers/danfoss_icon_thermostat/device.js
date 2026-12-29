@@ -37,10 +37,20 @@ class DanfossIconThermostatDevice extends SensorDevice
 		this.boostSync = true;
 	}
 
+	isRelatedDeviceURL(eventURL, referenceURL)
+	{
+		return !!eventURL && eventURL === referenceURL;
+	}
+
+	async getStates()
+	{
+		return super.getStates(false);
+	}
+
 	// Update the capabilities
 	async syncEvents(events, local)
 	{
-		this.syncEventsList(events, CapabilitiesXRef, local);
+		await this.syncEventsList(events, CapabilitiesXRef, local);
 	}
 
 }

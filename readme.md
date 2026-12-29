@@ -36,6 +36,8 @@ When an existing driver is close but the device metadata differs, include both t
 
 The Somfy Connected Thermostat's thermostat, temperature and humidity components use `#1`, `#2` and `#3` respectively. The thermostat driver combines their readings and sets temperatures with an indefinite `setDerogation` override rather than changing a scheduled mode's preset. Its displayed target follows the derogated target while the override is active.
 
+For Danfoss Icon thermostats, component URLs represent independent thermostats rather than shared sensors. State events and full refreshes must use only the exact device URL.
+
 For account routing, an exact paired device URL takes precedence. An unpaired hash component uses the account of its paired siblings only when their configured accounts agree; conflicting accounts are reported rather than silently selecting one.
 
 ## Driver Support recommendations
