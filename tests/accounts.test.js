@@ -284,6 +284,72 @@ test('settings dropdown displays and opens a token-only connection', () =>
 	assert.match(pendingAlert, /checked when this bridge becomes available/);
 });
 
+for (const [name, answers, expectedForces, expectedAlerts] of [
+	['accepted', [true], [false], 0],
+	['cancelled', [false], [], 0],
+	['confirmation error', [new Error('Dialog unavailable')], [], 1],
+	['in-use accepted', [true, true], [false, true], 0],
+	['in-use cancelled', [true, false], [false], 0],
+	['in-use confirmation error', [true, new Error('Dialog unavailable')], [false], 1],
+])
+{
+	test(`settings bin uses Homey confirmation: ${name}`, () =>
+	{
+		const html = fs.readFileSync(path.resolve(__dirname, '..', 'settings', 'index.html'), 'utf8');
+		const functionsStart = html.indexOf('var lastAccountsList = []');
+		const functionsEnd = html.indexOf("// a method named 'onHomeyReady'", functionsStart);
+		const handlerStart = html.indexOf("deleteAccountButton.addEventListener('click'");
+		const handlerEnd = html.indexOf('accountModalCloseEl.addEventListener', handlerStart);
+		assert.ok(functionsStart >= 0 && functionsEnd > functionsStart && handlerStart >= 0 && handlerEnd > handlerStart);
+		let click;
+		const confirmations = [];
+		const forces = [];
+		const alerts = [];
+		const context = {
+			accountSelectEl: { value: first },
+			deleteAccountButton: { addEventListener: (event, handler) => { click = handler; } },
+			response: { style: {} },
+			tr: (key, fallback) => fallback,
+			__: (key) => key,
+			Homey: {
+				confirm: (message, options, callback) => { confirmations.push({ message, callback }); },
+				alert: (error) => alerts.push(error),
+				api: (method, endpoint, body, callback) =>
+				{
+					assert.equal(endpoint, '/DeleteAccountSession/');
+					assert.equal(body.username, first);
+					forces.push(body.force);
+					callback(null, answers.length > 1 && !body.force
+						? { inUse: true, usage: { devices: [{ name: 'Blind' }] } }
+						: { removed: true });
+				},
+			},
+		};
+		vm.runInNewContext(`${html.slice(functionsStart, functionsEnd)}
+			loadAccountSessions = function() {};
+			lastAccountsList = [{ username: '${first}' }];
+			${html.slice(handlerStart, handlerEnd)}`, context);
+		click();
+		assert.equal(confirmations.length, 1);
+		assert.equal(forces.length, 0);
+		for (const [index, answer] of answers.entries())
+		{
+			assert.ok(confirmations[index]);
+			if (index === 1)
+			{
+				assert.match(confirmations[index].message, /Blind/);
+			}
+			confirmations[index].callback(answer instanceof Error ? answer : null, answer === true);
+		}
+		assert.deepEqual(forces, expectedForces);
+		assert.equal(alerts.length, expectedAlerts);
+		if (expectedAlerts)
+		{
+			assert.equal(alerts[0], answers[answers.length - 1]);
+		}
+	});
+}
+
 test('legacy migration is idempotent and list endpoints never expose saved secrets', () =>
 {
 	const { app } = createApp({ username: first, password: 'test-password' });

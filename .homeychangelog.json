@@ -1060,5 +1060,8 @@
 	},
 	"4.0.176": {
 		"en": "Fixed Danfoss Icon thermostats showing temperatures from other thermostats connected to the same controller."
+	},
+	"4.0.177": {
+		"en": "Fixed the account deletion button in app settings by using Homey confirmation dialogs. Added guidance for removing cloud accounts when switching to local-only connections."
 	}
 }

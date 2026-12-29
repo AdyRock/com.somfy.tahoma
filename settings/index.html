@@ -1154,10 +1154,18 @@
 						? result.usage.devices.map(function(device) { return device.name; }).join(', ')
 						: '';
 					var confirmMessage = tr('settings.delete_account_in_use', 'This account is still used by devices ({devices}). Delete anyway?').replace('{devices}', deviceNames);
-					if (confirm(confirmMessage))
+					Homey.confirm(confirmMessage, null, function(confirmErr, ok)
 					{
-						deleteAccount(username, true, closeModalAfter);
-					}
+						if (confirmErr)
+						{
+							Homey.alert(confirmErr);
+							return;
+						}
+						if (ok)
+						{
+							deleteAccount(username, true, closeModalAfter);
+						}
+					});
 					return;
 				}
 
@@ -1407,12 +1415,18 @@
 
 				var selected = lastAccountsList.find(function(account) { return (account.settingsId || account.username) === selectedUsername; });
 				var label = selected && selected.isLocalOnly ? tr('settings.local_only_account', 'Local token connection') : selectedUsername;
-				if (!confirm(tr('settings.delete_account_confirm', 'Delete this account? Devices paired with it may stop working.').replace('{username}', label)))
+				Homey.confirm(tr('settings.delete_account_confirm', 'Delete this account? Devices paired with it may stop working.').replace('{username}', label), null, function(confirmErr, ok)
 				{
-					return;
-				}
-
-				deleteAccount(selectedUsername, false);
+					if (confirmErr)
+					{
+						Homey.alert(confirmErr);
+						return;
+					}
+					if (ok)
+					{
+						deleteAccount(selectedUsername, false);
+					}
+				});
 			});
 
 			accountModalCloseEl.addEventListener('click', closeAccountModal);
